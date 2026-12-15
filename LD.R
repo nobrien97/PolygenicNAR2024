@@ -70,6 +70,12 @@ pal <- rep(paletteer_d("nationalparkcolors::Everglades", 3, direction = -1), eac
 pal_alpha <- alpha(pal, alpha_lookup$poorData)
 pal_alpha <- colorspace::desaturate(pal_alpha, 1 - alpha_lookup$poorData)
 
+
+View(d_ld_dist_hist %>%
+  filter(log10(r) == -10 | log10(r) == -5 | log10(r) == -1,
+         tau == 0.0125))
+
+
 ggplot(d_ld_dist_hist %>%
          mutate(poorData = if_else((model == "Add" & log10(r) > -5) | model != "Add",
                                    1, 0.2)
@@ -86,8 +92,7 @@ ggplot(d_ld_dist_hist %>%
                 tau == 0.0125),
        aes(x = col_num, y = prop, colour = interaction(r, model), group = interaction(col, model))) +
   facet_nested(r_title + log10(r) ~ model) +
-  geom_boxplot(
-               position = position_identity(), outlier.shape = 1,
+  geom_boxplot(position = position_identity(), outlier.shape = 1,
                outlier.alpha = 0.5) +
   stat_summary(
     fun = median,
@@ -381,8 +386,8 @@ em_pred_kz <- update(em.ld.molcomp.kz)
 em_pred_kz_sum <- summary(em_pred_kz, infer = c(TRUE, FALSE), adjust = "none", type = "lp")
 
 ggplot(em_pred_kz_sum %>% mutate(r = factor(log10(as.numeric(as.character(r))))),
-       aes(x = emmean, y = mutTypeKZ, colour = r)) +
-  geom_errorbar(aes(xmin = lower.CL, xmax = upper.CL, y = mutTypeKZ,
+       aes(x = exp(emmean), y = mutTypeKZ, colour = r)) +
+  geom_errorbar(aes(xmin = exp(lower.CL), xmax = exp(upper.CL), y = mutTypeKZ,
                     colour = r), position = position_dodge(0.3, orientation = "y"),
                 width = 0.2) +
   geom_point(position = position_dodge(0.3, orientation = "y")) +
@@ -390,7 +395,7 @@ ggplot(em_pred_kz_sum %>% mutate(r = factor(log10(as.numeric(as.character(r)))))
                      parse(text = c(TeX("Does not contain $K_Z", output = "character"),
                                     TeX("Contains $K_Z", output = "character")))) +
   scale_colour_manual(values = c("#41476BFF", "#9E6374FF", "#EFBC82FF")) +
-  labs(x = TeX("Predicted standard deviation of D ($log_{e}$)"),
+  labs(x = TeX("Predicted standard deviation of D"),
        y = "D pairwise comparison identity",
        colour = TeX("Recombination rate ($log_{10}$)")) +
   theme_bw() +
@@ -460,5 +465,4 @@ ggsave("plt_ld_molcomp.png", device = png, bg = "white", dpi = 350,
 # if they are effectively neutral, they would just hitch hike everywhere, but why not expect that
 # in the other recombination rates?
 # Mean doesn't really change either
-
 

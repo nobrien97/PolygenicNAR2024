@@ -29,6 +29,11 @@ library(dendextend)
 library(sciscales)
 library(grid)
 library(gridExtra)
+library(ggbrace)
+library(Gmedian)
+library(survival)
+library(ggsurvfit)
+library(tidycmprsk)
 
 # Increasing recombination leads to relatively linear response with some
 # thresholds at -10, -5, -1
@@ -36,23 +41,23 @@ r_subsample <- c(1e-10, 1e-5, 1e-1)
 
 # Cowplot 1.1.3 bug: get_legend doesn't work, this fixes it
 get_legend <- function(plot, legend = NULL) {
-  
+
   gt <- ggplotGrob(plot)
-  
+
   pattern <- "guide-box"
   if (!is.null(legend)) {
     pattern <- paste0(pattern, "-", legend)
   }
-  
+
   indices <- grep(pattern, gt$layout$name)
-  
+
   not_empty <- !vapply(
-    gt$grobs[indices], 
-    inherits, what = "zeroGrob", 
+    gt$grobs[indices],
+    inherits, what = "zeroGrob",
     FUN.VALUE = logical(1)
   )
   indices <- indices[not_empty]
-  
+
   if (length(indices) > 0) {
     return(gt$grobs[[indices[1]]])
   }
@@ -64,13 +69,14 @@ summarise <- dplyr::summarise
 mutate <- dplyr::mutate
 rename <- dplyr::rename
 select <- dplyr::select
+first <- dplyr::first
 
 
 # Misc functions
 se <- function(x, na.rm = F) {
   if (na.rm)
     x <- x[!is.na(x)]
-  
+
   return(sd(x)/sqrt(length(x)))
 }
 
@@ -100,11 +106,11 @@ CalcPhenotypeEffects <- function(dat, dat_fixed) {
     dat_fixed[1,] <- dat[1,]
     dat_fixed %>% mutate(value = 0)
   }
-  
+
   if (dat[1, "model"] == "Add") {
     return(CalcAddEffects(dat, dat_fixed))
   }
-  
+
   CalcNARPhenotypeEffects(dat, dat_fixed)
 }
 
@@ -118,15 +124,15 @@ CalcAddEffects <- function(dat, dat_fixed) {
   # Fixation effect is multiplied by 2 because diploid
   dat <- as.data.table(dat)
   dat_fixed <- as.data.table(dat_fixed)
-  
+
   dat_fixed <- dat_fixed %>%
     group_by(gen, seed, modelindex) %>%
     summarise(fixEffectSum = 2 * sum(value)) %>%
     select(gen, seed, modelindex, fixEffectSum) %>%
     ungroup()
-  
+
   dat <- dat %>% inner_join(dat_fixed, by = c("gen", "seed", "modelindex"))
-  
+
   # For segregating comparisons:
   # AA = 1+s; Aa = 1+hs; aa = 1
   # AA = fixEffectSum + 2 * value
@@ -136,8 +142,8 @@ CalcAddEffects <- function(dat, dat_fixed) {
   Aa <- calcAddFitness(dat$fixEffectSum + dat$value, 2, 0.05)
   AA <- calcAddFitness(dat$fixEffectSum + dat$value * 2, 2, 0.05)
   aa <- calcAddFitness(dat$fixEffectSum, 2, 0.05)
-  
-  dat %>% 
+
+  dat %>%
     mutate(AA_pheno = fixEffectSum + 2 * value,
            Aa_pheno = fixEffectSum + value,
            aa_pheno = fixEffectSum,
@@ -150,7 +156,7 @@ CalcAddEffects <- function(dat, dat_fixed) {
   dat$wAa <- Aa
   dat$waa <- aa
   dat$s <- AA - aa
-  
+
   return(as_tibble(dat))
 }
 
@@ -168,12 +174,12 @@ CalcNARPhenotypeEffects <- function(dat, dat_fixed) {
     summarise(fixEffectSum = exp(2 * sum(value))) %>%
     select(gen, seed, modelindex, mutType, fixEffectSum) %>%
     ungroup()
-  
-  # Pivot fixEffectSums and values 
-  dat_fixed <- dat_fixed %>% 
+
+  # Pivot fixEffectSums and values
+  dat_fixed <- dat_fixed %>%
     pivot_wider(names_from = mutType, values_from = fixEffectSum,
                 names_glue = "{.value}_{mutType}", values_fill = 1)
-  
+
   # HACK ALERT! HACK ALERT!
   ## use a temporary mutType2 column so we keep mutType when pivot_wider does
   ## its thing
@@ -181,63 +187,63 @@ CalcNARPhenotypeEffects <- function(dat, dat_fixed) {
     mutate(mutType2 = mutType) %>%
     pivot_wider(names_from = mutType2, values_from = value,
                 names_glue = "{.value}_{mutType2}", values_fill = 0)
-  
+
   if (any(dat$model == "ODE")) {
     dat$fixEffectSum_5 <- 1
     dat$fixEffectSum_6 <- 1
     dat$value_5 <- 0
     dat$value_6 <- 0
     }
-    
-  
-  dat <- dat %>% inner_join(dat_fixed, 
+
+
+  dat <- dat %>% inner_join(dat_fixed,
                             by = c("gen", "seed", "modelindex"))
-  
+
   dat$rowID <- as.integer(rownames(dat))
-  
+
   # Get phenotypes without the mutation
   write.table(dat %>% ungroup() %>%
-                dplyr::select(rowID, fixEffectSum_3, fixEffectSum_4, fixEffectSum_5, fixEffectSum_6), 
+                dplyr::select(rowID, fixEffectSum_3, fixEffectSum_4, fixEffectSum_5, fixEffectSum_6),
               paste0("d_grid", model, ".csv"), sep = ",", col.names = F, row.names = F)
   d_popfx <- runLandscaper(paste0("d_grid", model, ".csv"), paste0("data_popfx", model, ".csv"), 0.05, 2, 4, TRUE)
-  
+
   # Segregating mutation calculations
   # For segregating comparisons:
   # AA = 1+s; Aa = 1+hs; aa = 1
   # AA = d_popfx$fixEffectSum + 2 * value
   # Aa = d_popfx$fixEffectSum + value
   # aa = d_popfx$fixEffectSum
-  
+
   # Add on the segregating effect to the fixation effects
   d_dat_withFX <- dat
   d_dat_withFX$aZ <- exp(log(d_dat_withFX$fixEffectSum_3) + d_dat_withFX$value_3)
   d_dat_withFX$bZ <- exp(log(d_dat_withFX$fixEffectSum_4) + d_dat_withFX$value_4)
   d_dat_withFX$KZ <- exp(log(d_dat_withFX$fixEffectSum_5) + d_dat_withFX$value_5)
   d_dat_withFX$KXZ <- exp(log(d_dat_withFX$fixEffectSum_6) + d_dat_withFX$value_6)
-  
+
   # homozygous effect
   d_dat_withFX$aZ_AA <- exp(log(d_dat_withFX$fixEffectSum_3) + 2 * d_dat_withFX$value_3)
   d_dat_withFX$bZ_AA <- exp(log(d_dat_withFX$fixEffectSum_4) + 2 * d_dat_withFX$value_4)
   d_dat_withFX$KZ_AA <- exp(log(d_dat_withFX$fixEffectSum_5) + 2 * d_dat_withFX$value_5)
   d_dat_withFX$KXZ_AA <- exp(log(d_dat_withFX$fixEffectSum_6) + 2 * d_dat_withFX$value_6)
-  
+
   # Get phenotypes with the mutation
-  data.table::fwrite(d_dat_withFX %>% ungroup() %>% 
-                dplyr::select(rowID, aZ, bZ, KZ, KXZ), 
+  data.table::fwrite(d_dat_withFX %>% ungroup() %>%
+                dplyr::select(rowID, aZ, bZ, KZ, KXZ),
               paste0("d_grid", model, ".csv"), sep = ",", col.names = F, row.names = F)
   Aa <- runLandscaper(paste0("d_grid", model, ".csv"), paste0("data_popfx", model, ".csv"), 0.05, 2, 4, TRUE)
 
-  data.table::fwrite(d_dat_withFX %>% ungroup() %>% 
-                dplyr::select(rowID, aZ_AA, bZ_AA, KZ, KXZ), 
+  data.table::fwrite(d_dat_withFX %>% ungroup() %>%
+                dplyr::select(rowID, aZ_AA, bZ_AA, KZ, KXZ),
               paste0("d_grid", model, ".csv"), sep = ",", col.names = F, row.names = F)
   AA <- runLandscaper(paste0("d_grid", model, ".csv"), paste0("data_popfx", model, ".csv"), 0.05, 2, 4, TRUE)
 
-  
+
   # Ensure that the tables are aligned by id before we join them
   dat <- dat %>% arrange(rowID)
   Aa <- Aa %>% arrange(id)
   AA <- AA %>% arrange(id)
-  
+
   # Get effect
   dat$AA_pheno <- AA$pheno
   dat$Aa_pheno <- Aa$pheno
@@ -257,40 +263,40 @@ PairwiseFitnessRank <- function(dat_fixed, muts, A_ids, B_ids) {
   if (muts[1, "model"] == "Add") {
     return(PairwiseFitnessRankAdditive(dat_fixed, muts, A_ids, B_ids))
   }
-  
+
   PairwiseFitnessRankNAR(dat_fixed, muts, A_ids, B_ids)
 }
 
-PairwiseEpistasis <- function(dat_fixed, muts, n = 1000, m = 10, 
+PairwiseEpistasis <- function(dat_fixed, muts, n = 1000, m = 10,
                               returnAverage = F, weightABByFreq = F) {
   if (dat_fixed[1, "model"] == "Add") {
-    return(PairwiseEpistasisAdditive(dat_fixed, muts, n, m, 
+    return(PairwiseEpistasisAdditive(dat_fixed, muts, n, m,
                                      returnAverage, weightABByFreq))
   }
-  
-  PairwiseEpistasisNAR(dat_fixed, muts, n, m, 
+
+  PairwiseEpistasisNAR(dat_fixed, muts, n, m,
                        returnAverage, weightABByFreq)
 }
 
 
 # Calculate pairwise epistasis between combinations of additive mutational effects
 # relative to their wildtype background
-# muts is a N x 4 dataframe of mutations with gen, seed, modelindex for matching 
+# muts is a N x 4 dataframe of mutations with gen, seed, modelindex for matching
 # to dat_fixed where N is the number of mutants to test
 # will have to do bootstrap methods, since there are a lot of mutations,
 # and we're really only interested in an average
 # n is the number of iterations to do, m = number of mutations to sample each iteration
-PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10, 
+PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
                                       returnAverage = F, weightABByFreq = F) {
   # Get fixed effects/wildtype
   dat_fixed <- as.data.table(dat_fixed)
-  
+
   dat <- dat_fixed %>%
     group_by(gen, seed, modelindex) %>%
     summarise(fixEffectSum = 2 * sum(value)) %>%
     select(gen, seed, modelindex, fixEffectSum) %>%
     ungroup()
-  
+
   # output dataframe: number of generations/seeds/modelindices * iterations
   output_len <- nrow(dat) * n * m
   out <- tibble(gen = numeric(output_len),
@@ -305,7 +311,7 @@ PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
                 Pab = numeric(output_len),
                 ew = numeric(output_len),
                 ep = numeric(output_len))
-                
+
   # Iterate bootstrap
   i = 1
   pb <- progress::progress_bar$new(
@@ -316,17 +322,17 @@ PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
     # same mutation twice, so some epistasis might be dominance: chance is low though,
     # p = 2 * (1 - ((m-1)/m)^2 - 2 * 1/m * ((m-1)/m))
     # for m = 100, p = 0.0002: will probably happen sometimes, but rarely
-    a <- muts %>% group_by(gen, seed, modelindex) %>% 
+    a <- muts %>% group_by(gen, seed, modelindex) %>%
       slice_sample(n = m, replace = T,
-                   weight_by = case_when(weightABByFreq == T ~ freq, 
+                   weight_by = case_when(weightABByFreq == T ~ freq,
                                          weightABByFreq == F ~ rep(1, times = n()))) %>%
       rename(a = value)
-    b <- muts %>% group_by(gen, seed, modelindex) %>% 
+    b <- muts %>% group_by(gen, seed, modelindex) %>%
       slice_sample(n = m, replace = T,
-                   weight_by = case_when(weightABByFreq == T ~ freq, 
+                   weight_by = case_when(weightABByFreq == T ~ freq,
                                          weightABByFreq == F ~ rep(1, times = n()))) %>%
       rename(b = value)
-    
+
     # Join a and b and add fixed effects
     result <- a %>% select(-freq)
     result$b <- b$b
@@ -340,13 +346,13 @@ PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
     result$wa <- calcAddFitness(result$Pa, 2, 0.05)
     result$wb <- calcAddFitness(result$Pb, 2, 0.05)
     result$wab <- calcAddFitness(result$Pab, 2, 0.05)
-    
+
     # Epistasis (fitness and trait)
     result$ew <- log(result$wab) - log(result$wa) - log(result$wb)
-    result$ep <- ( result$Pab - result$Pwt ) - 
+    result$ep <- ( result$Pab - result$Pwt ) -
       ( ( result$Pa - result$Pwt ) + ( result$Pb - result$Pwt ) ) # should always be zero for additive
-        
-  
+
+
     # Calculate mean and se for this iteration
     # put into output vector
     thisIterRange <- ( (i-1) * (nrow(dat) * m) + 1 ):( i * (nrow(dat) * m) )
@@ -355,7 +361,7 @@ PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
     pb$tick(1)
     i <- i + 1
   }
-    
+
   if (returnAverage) {
     out <- out %>%
       group_by(gen, seed, modelindex) %>%
@@ -378,41 +384,41 @@ PairwiseEpistasisAdditive <- function(dat_fixed, muts, n = 1000, m = 10,
                 sdwb = sd(wb),
                 sdwab = sd(wab))
   }
-  
+
   return(out)
 }
 
 # Calculate pairwise epistasis between combinations of network mutational effects
 # relative to their wildtype background
-# muts is a N x 4 dataframe of mutations with gen, seed, modelindex for matching 
+# muts is a N x 4 dataframe of mutations with gen, seed, modelindex for matching
 # to dat_fixed where N is the number of mutants to test
 # will have to do bootstrap methods, since there are a lot of mutations
 # calculate average over the 10 sampled mutations
 # n is the number of iterations to do, m = number of mutations to sample each iteration
-# returnAverage = T will return a dataframe of the average epistasis over the n 
+# returnAverage = T will return a dataframe of the average epistasis over the n
 # repetitions and m mutations per repetition. When returnAverage = F, the result is
 # not averaged over the n repetitions (i.e. each replicate gets its own average over
 # the m mutations)
-PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10, 
+PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
                                  returnAverage = F, weightABByFreq = F) {
   # Get fixed effects/wildtype
   dat_fixed <- as.data.table(dat_fixed)
 
   model <- as.character(dat_fixed$modelindex)[1]
-  
+
   fixEffectDat <- dat_fixed %>%
     group_by(gen, seed, modelindex, mutType) %>%
     summarise(fixEffectSum = exp(2 * sum(value))) %>%
     select(gen, seed, modelindex, mutType, fixEffectSum) %>%
     ungroup()
-  
+
   nMutTypes <- length(unique(muts$mutType)) # could be 2 or 4, depending on model
   nPossibleMutTypes <- 4                    # always 4
 
   # output dataframe: number of generations/seeds/modelindices * iterations
   output_len <- nrow(fixEffectDat) / nMutTypes * n * m
   output_len_each <- ( n * m ) / nMutTypes
-  
+
   out <- tibble(gen = numeric(output_len),
                 seed = rep(fixEffectDat$seed, each = output_len_each),
                 modelindex = rep(fixEffectDat$modelindex, each = output_len_each),
@@ -426,13 +432,13 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
                 Pab = numeric(output_len),
                 ew = numeric(output_len),
                 ep = numeric(output_len))
-  
+
   # Pivot wider for easier access to fixed effects for the result vector
-  fixEffectDat <- fixEffectDat %>% 
+  fixEffectDat <- fixEffectDat %>%
     pivot_wider(names_from = mutType, values_from = fixEffectSum,
                 names_glue = "{.value}_{mutType}", values_fill = 1)
-  
-  
+
+
   # Iterate bootstrap
   j = 1
   pb <- progress::progress_bar$new(
@@ -443,42 +449,42 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
     # same mutation twice, so some epistasis might be dominance: chance is low though,
     # p = 2 * (1 - ((m-1)/m)^2 - 2 * 1/m * ((m-1)/m))
     # for m = 100, p = 0.0002: will probably happen sometimes, but rarely
-    a <- muts %>% group_by(gen, seed, modelindex) %>% 
+    a <- muts %>% group_by(gen, seed, modelindex) %>%
       slice_sample(n = m, replace = T,
-                   weight_by = case_when(weightABByFreq == T ~ freq, 
+                   weight_by = case_when(weightABByFreq == T ~ freq,
                                          weightABByFreq == F ~ rep(1, times = n())))
-    b <- muts %>% group_by(gen, seed, modelindex) %>% 
+    b <- muts %>% group_by(gen, seed, modelindex) %>%
       slice_sample(n = m, replace = T,
-                   weight_by = case_when(weightABByFreq == T ~ freq, 
+                   weight_by = case_when(weightABByFreq == T ~ freq,
                                          weightABByFreq == F ~ rep(1, times = n())))
 
-    
+
     # Join a and b and add fixed effects
     result <- a %>% select(-freq)
     result <- result %>% rename(a = value, mutType_a = mutType)
     result$mutType_b <- b$mutType
     result$b <- b$value
     result <- inner_join(result, fixEffectDat, by = c("gen", "seed", "modelindex")) %>%
-      select(gen, seed, modelindex, mutType_a, mutType_b, a, b, 
+      select(gen, seed, modelindex, mutType_a, mutType_b, a, b,
              starts_with("fixEffectSum")) %>%
       mutate(mutType_ab = paste(mutType_a, mutType_b, sep = "_"))
-  
+
     abNames <- paste(c(rep("a", times = 4), rep("b", times = 4)), 3:6, sep = "_")
     result[,abNames] <- 0
-    
+
     # if this is an ODE/not K model, we need to add on fixed effects for KZ and KXZ
     # TODO: handle this better
     if (any(dat_fixed$model == "ODE")) {
       result$fixEffectSum_5 <- 1
       result$fixEffectSum_6 <- 1
     }
-    
+
     # initialize a and b values for the right molecular component
     for (i in (1:nPossibleMutTypes) + 2) {
       result[result$mutType_a == paste0(i), paste0("a_", i)] <- result[result$mutType_a == paste0(i), "a"]
       result[result$mutType_b == paste0(i), paste0("b_", i)] <- result[result$mutType_b == paste0(i), "b"]
     }
-    
+
     # Add on a, b, ab to the base effect
     for (i in (1:nPossibleMutTypes) + 2) {
       result[, paste0("a_molComp_", i)] <- exp(log(result[,paste0("fixEffectSum_", i)]) + result[,paste0("a_", i)])
@@ -486,7 +492,7 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
       result[, paste0("ab_molComp_", i)] <- exp(log(result[,paste0("fixEffectSum_", i)]) + result[,paste0("a_", i)] + result[,paste0("b_", i)])
     }
     result$rowID <- as.integer(rownames(result))
-    
+
     # Split the result into wt, a, b, and ab to reduce non-unique solutions
     d_wildtype <- result %>%
       group_by(gen, seed, modelindex) %>%
@@ -494,64 +500,64 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
       select(gen, seed, modelindex, rowID, starts_with("fixEffectSum")) %>%
       ungroup() %>% select(!(gen:modelindex)) %>%
       mutate(rowID = as.numeric(paste0(rowID, 1)))
-      
+
     d_a <- result %>%
       group_by(gen, seed, modelindex) %>%
       select(gen, seed, modelindex,
              rowID, a_molComp_3, a_molComp_4, a_molComp_5, a_molComp_6) %>%
       ungroup() %>% select(!(gen:modelindex)) %>%
       mutate(rowID = as.numeric(paste0(rowID, 2)))
-  
+
     # b is organised differently to a, need to calculate first m for each mutgroup
     # and repeat that for the remaining
     d_b <- result %>%
       group_by(gen, seed, modelindex) %>%
-      select(gen, seed, modelindex, 
+      select(gen, seed, modelindex,
              rowID, b_molComp_3, b_molComp_4, b_molComp_5, b_molComp_6) %>%
       ungroup() %>% select(!(gen:modelindex)) %>%
       mutate(rowID = as.numeric(paste0(rowID, 3)))
-    
-    
+
+
     d_ab <- result %>%
       group_by(gen, seed, modelindex) %>%
-      select(gen, seed, modelindex, 
+      select(gen, seed, modelindex,
              rowID, ab_molComp_3, ab_molComp_4, ab_molComp_5, ab_molComp_6) %>%
       ungroup() %>% select(!(gen:modelindex)) %>%
       mutate(rowID = as.numeric(paste0(rowID, 4)))
-  
+
     # Remove column names so we can join them
     colnames(d_wildtype) <- paste0("v", 1:5)
     colnames(d_a) <- paste0("v", 1:5)
     colnames(d_b) <- paste0("v", 1:5)
     colnames(d_ab) <- paste0("v", 1:5)
-  
+
     d_landscaper <- rbind(d_wildtype, d_a, d_b, d_ab)
-    
+
     # Run landscaper
-    data.table::fwrite(d_landscaper, 
+    data.table::fwrite(d_landscaper,
                 paste0("d_grid", model, ".csv"), sep = ",", col.names = F, row.names = F)
     d_phenos <- runLandscaper(paste0("d_grid", model, ".csv"), paste0("data_popfx", model, ".csv"), 0.05, 2, 4, TRUE)
-    
-  
+
+
     # Ensure that the tables are aligned by id before we join them
     result <- result %>% arrange(rowID)
-  
+
     # Separate phenos by the rowID value that we assigned earlier and revert to
     # original id
-    d_wildtype <- d_phenos %>% filter((id - 1) %% 10 == 0) %>% 
+    d_wildtype <- d_phenos %>% filter((id - 1) %% 10 == 0) %>%
       mutate(id = (id - 1) / 10) %>% arrange(id)
-    d_a <- d_phenos %>% filter((id - 2) %% 10 == 0) %>% 
+    d_a <- d_phenos %>% filter((id - 2) %% 10 == 0) %>%
       mutate(id = (id - 2) / 10) %>% arrange(id)
-    d_b <- d_phenos %>% filter((id - 3) %% 10 == 0) %>% 
+    d_b <- d_phenos %>% filter((id - 3) %% 10 == 0) %>%
       mutate(id = (id - 3) / 10) %>% arrange(id)
-    d_ab <- d_phenos %>% filter((id - 4) %% 10 == 0) %>% 
+    d_ab <- d_phenos %>% filter((id - 4) %% 10 == 0) %>%
       mutate(id = (id - 4) / 10) %>% arrange(id)
-    
+
     # Repeat wildtype to match the a b pairs
     d_wildtype <- d_wildtype[rep(seq_len(nrow(d_wildtype)), each = m), ]
     d_wildtype$id <- d_ab$id
-    
-    
+
+
     # Epistasis (fitness and trait)
     result$wa <- d_a$fitness
     result$wb <- d_b$fitness
@@ -560,14 +566,14 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
     result$Pa <- d_a$pheno
     result$Pb <- d_b$pheno
     result$Pab <- d_ab$pheno
-    
+
     result$ew <- log(result$wab) - log(result$wa) - log(result$wb)
-    result$ep <- ( result$Pab - result$Pwt ) - 
-      ( ( result$Pa - result$Pwt ) + ( result$Pb - result$Pwt ) ) 
-    
+    result$ep <- ( result$Pab - result$Pwt ) -
+      ( ( result$Pa - result$Pwt ) + ( result$Pb - result$Pwt ) )
+
     # Fill output: figure out which range of the output vector to fill
     thisIterRange <- ( (j-1) * (nrow(fixEffectDat) * m) + 1 ):( j * (nrow(fixEffectDat) * m) )
-    
+
     out[thisIterRange,] <- result %>%
       ungroup() %>%
       select(gen, seed, modelindex, mutType_ab, wa, wb, wab, Pwt, Pa, Pb, Pab, ew, ep)
@@ -575,10 +581,10 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
     pb$tick(1)
     j <- j + 1
   }
-  
+
   # if we're averaging over iterations, do that now:
   # identical to grand mean since all replicates have the same sample size
-  # Combined SEM via pythagorean theorem 
+  # Combined SEM via pythagorean theorem
   if (returnAverage) {
     out <- out %>%
       group_by(gen, seed, modelindex, mutType_ab) %>%
@@ -608,7 +614,7 @@ PairwiseEpistasisNAR <- function(dat_fixed, muts, n = 1000, m = 10,
 PairwiseFitnessRankAdditive <- function(dat_fixed, muts, A_ids, B_ids) {
   # Get fixed effects/wildtype
   dat_fixed <- as.data.table(dat_fixed)
-  
+
   if (nrow(dat_fixed) == 0) {
     dat_fixed <- dat_fixed %>% add_row(muts[1,])
     dat_fixed$value <- 0
@@ -619,18 +625,18 @@ PairwiseFitnessRankAdditive <- function(dat_fixed, muts, A_ids, B_ids) {
     summarise(fixEffectSum = 2 * sum(value)) %>%
     select(gen, seed, modelindex, fixEffectSum) %>%
     ungroup()
-  
-  
+
+
   # split mutations into A and B
   A_pos <- match(A_ids, muts$mutID)
   B_pos <- match(B_ids, muts$mutID)
   mutsA <- muts[A_pos[A_pos > 0 & B_pos > 0],]
   mutsB <- muts[B_pos[A_pos > 0 & B_pos > 0],]
-  
+
 
   # output dataframe: ranking fitness of parental ab/AB
   # parab = parental alleles, parAB = derived alleles
-  # solve for fitness of each genotype, which we can then use to 
+  # solve for fitness of each genotype, which we can then use to
   # rearrange the LD genotypes according to fitness (so ab lowest fitness, AB highest)
   output_len <- nrow(mutsA)
   out <- tibble(gen = dat$gen, # assumes there is only one gen/seed/modelindex
@@ -643,23 +649,23 @@ PairwiseFitnessRankAdditive <- function(dat_fixed, muts, A_ids, B_ids) {
                 wparAb = numeric(output_len),
                 wparAB = numeric(output_len)
                 )
-  
+
     # Calculate phenotype and fitness effects
     Pab <- dat$fixEffectSum
     PAb <- dat$fixEffectSum + mutsA$value
     PaB <- dat$fixEffectSum + mutsB$value
     PAB <- dat$fixEffectSum + mutsA$value + mutsB$value
-    
+
     out$mutIDA <- mutsA$mutID
     out$mutIDB <- mutsB$mutID
     out$wparab <- calcAddFitness(Pab, 2, 0.05)
     out$wparaB <- calcAddFitness(PaB, 2, 0.05)
     out$wparAb <- calcAddFitness(PAb, 2, 0.05)
     out$wparAB <- calcAddFitness(PAB, 2, 0.05)
-    
+
     # Filter NA results
     out <- out %>% filter(!is.na(mutIDA), !is.na(mutIDB))
-    
+
     return(out)
 }
 
@@ -667,37 +673,37 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
   # Get fixed effects/wildtype
   dat_fixed <- as.data.table(dat_fixed) %>% distinct()
   muts <- muts %>% distinct()
-  
+
   if (nrow(dat_fixed) == 0) {
     dat_fixed <- dat_fixed %>% add_row(muts[1,])
     dat_fixed$value <- 0
   }
-  
-  model <- paste0(as.character(dat_fixed$gen)[1], "_", 
-                  as.character(dat_fixed$modelindex)[1], "_", 
+
+  model <- paste0(as.character(dat_fixed$gen)[1], "_",
+                  as.character(dat_fixed$modelindex)[1], "_",
                   as.character(dat_fixed$seed)[1])
-  
+
   dat <- dat_fixed %>%
     group_by(gen, seed, modelindex, mutType) %>%
     summarise(fixEffectSum = exp(2 * sum(value))) %>%
     select(gen, seed, modelindex, mutType, fixEffectSum) %>%
     ungroup()
-  
+
   nMutTypes <- length(unique(muts$mutType)) # could be 2 or 4, depending on model
   nPossibleMutTypes <- 4                    # always 4
-  
-  
+
+
   # split mutations into A and B
   A_pos <- match(A_ids, muts$mutID, nomatch = 0)
   B_pos <- match(B_ids, muts$mutID, nomatch = 0)
-  
+
   # Remove pairs with at least one 0
   mutsA <- muts[A_pos[A_pos > 0 & B_pos > 0],]
   mutsB <- muts[B_pos[A_pos > 0 & B_pos > 0],]
-  
+
   # output dataframe: ranking fitness of parental ab/AB
   # parab = parental alleles, parAB = derived alleles
-  # solve for fitness of each genotype, which we can then use to 
+  # solve for fitness of each genotype, which we can then use to
   # rearrange the LD genotypes according to fitness (so ab lowest fitness, AB highest)
   output_len <- nrow(mutsA)
   out <- tibble(gen = dat$gen[1], # assumes there is only one gen/seed/modelindex
@@ -711,21 +717,21 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
                 wparAb = numeric(output_len),
                 wparAB = numeric(output_len)
   )
-  
+
   # Pivot wider for easier access to fixed effects for the result vector
-  
-  dat <- dat %>% 
+
+  dat <- dat %>%
     pivot_wider(names_from = mutType, values_from = fixEffectSum,
                 names_glue = "{.value}_{mutType}", values_fill = 1)
-    
+
   columns_to_add <- c(
     fixEffectSum_3 = 1,
     fixEffectSum_4 = 1,
     fixEffectSum_5 = 1,
     fixEffectSum_6 = 1
   )
-  
-  # Add other fixed effects (that might be missing)  
+
+  # Add other fixed effects (that might be missing)
   dat <- dat %>%
     add_column(!!!columns_to_add[!names(columns_to_add) %in% names(.)])
 
@@ -734,19 +740,19 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
   result$mutType_b <- mutsB$mutType
   result$b <- mutsB$value
   result <- inner_join(result, dat, by = c("gen", "seed", "modelindex")) %>%
-    select(gen, seed, modelindex, mutType_a, mutType_b, a, b, 
+    select(gen, seed, modelindex, mutType_a, mutType_b, a, b,
            starts_with("fixEffectSum")) %>%
     mutate(mutType_ab = paste(mutType_a, mutType_b, sep = "_"))
-  
+
   abNames <- paste(c(rep("a", times = 4), rep("b", times = 4)), 3:6, sep = "_")
   result[,abNames] <- 0
-  
+
   # initialize a and b values for the right molecular component
   for (i in (1:nPossibleMutTypes) + 2) {
     result[result$mutType_a == paste0(i), paste0("a_", i)] <- result[result$mutType_a == paste0(i), "a"]
     result[result$mutType_b == paste0(i), paste0("b_", i)] <- result[result$mutType_b == paste0(i), "b"]
   }
-  
+
   # Add on a, b, ab to the base effect
   for (i in (1:nPossibleMutTypes) + 2) {
     result[, paste0("a_molComp_", i)] <- exp(log(result[,paste0("fixEffectSum_", i)]) + result[,paste0("a_", i)])
@@ -754,7 +760,7 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
     result[, paste0("ab_molComp_", i)] <- exp(log(result[,paste0("fixEffectSum_", i)]) + result[,paste0("a_", i)] + result[,paste0("b_", i)])
   }
   result$rowID <- as.integer(rownames(result))
-  
+
   # Split the result into wt, a, b, and ab to reduce non-unique solutions
   d_wildtype <- result %>%
     group_by(gen, seed, modelindex) %>%
@@ -762,59 +768,59 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
     select(gen, seed, modelindex, rowID, starts_with("fixEffectSum")) %>%
     ungroup() %>% select(!(gen:modelindex)) %>%
     mutate(rowID = as.numeric(paste0(rowID, 1)))
-  
+
   d_a <- result %>%
     group_by(gen, seed, modelindex) %>%
     select(gen, seed, modelindex,
            rowID, a_molComp_3, a_molComp_4, a_molComp_5, a_molComp_6) %>%
     ungroup() %>% select(!(gen:modelindex)) %>%
     mutate(rowID = as.numeric(paste0(rowID, 2)))
-  
+
   # b is organised differently to a, need to calculate first m for each mutgroup
   # and repeat that for the remaining
   d_b <- result %>%
     group_by(gen, seed, modelindex) %>%
-    select(gen, seed, modelindex, 
+    select(gen, seed, modelindex,
            rowID, b_molComp_3, b_molComp_4, b_molComp_5, b_molComp_6) %>%
     ungroup() %>% select(!(gen:modelindex)) %>%
     mutate(rowID = as.numeric(paste0(rowID, 3)))
-  
-  
+
+
   d_ab <- result %>%
     group_by(gen, seed, modelindex) %>%
-    select(gen, seed, modelindex, 
+    select(gen, seed, modelindex,
            rowID, ab_molComp_3, ab_molComp_4, ab_molComp_5, ab_molComp_6) %>%
     ungroup() %>% select(!(gen:modelindex)) %>%
     mutate(rowID = as.numeric(paste0(rowID, 4)))
-  
+
   # Remove column names so we can join them
   colnames(d_wildtype) <- paste0("v", 1:5)
   colnames(d_a) <- paste0("v", 1:5)
   colnames(d_b) <- paste0("v", 1:5)
   colnames(d_ab) <- paste0("v", 1:5)
-  
+
   d_landscaper <- rbind(d_wildtype, d_a, d_b, d_ab)
-  
+
   # Run landscaper
-  data.table::fwrite(d_landscaper, 
+  data.table::fwrite(d_landscaper,
                      paste0("d_grid", model, ".csv"), sep = ",", col.names = F, row.names = F)
   d_phenos <- runLandscaper(paste0("d_grid", model, ".csv"), paste0("data_popfx", model, ".csv"), 0.05, 2, 4, TRUE)
-  
-  
+
+
   # Ensure that the tables are aligned by id before we join them
   result <- result %>% arrange(rowID)
-  
+
   # Separate phenos by the rowID value that we assigned earlier and revert to
   # original id
-  d_wildtype <- d_phenos %>% filter((id - 1) %% 10 == 0) %>% 
+  d_wildtype <- d_phenos %>% filter((id - 1) %% 10 == 0) %>%
     mutate(id = (id - 1) / 10) %>% arrange(id)
-  d_a <- d_phenos %>% filter((id - 2) %% 10 == 0) %>% 
+  d_a <- d_phenos %>% filter((id - 2) %% 10 == 0) %>%
     mutate(id = (id - 2) / 10) %>% arrange(id)
-  d_b <- d_phenos %>% filter((id - 3) %% 10 == 0) %>% 
+  d_b <- d_phenos %>% filter((id - 3) %% 10 == 0) %>%
     mutate(id = (id - 3) / 10) %>% arrange(id)
-  d_ab <- d_phenos %>% filter((id - 4) %% 10 == 0) %>% 
+  d_ab <- d_phenos %>% filter((id - 4) %% 10 == 0) %>%
     mutate(id = (id - 4) / 10) %>% arrange(id)
-  
+
   # Repeat wildtype to match the a b pairs
   d_wildtype <- d_wildtype[rep(seq_len(nrow(d_wildtype)), each = nrow(d_a)), ]
   d_wildtype$id <- d_ab$id
@@ -827,9 +833,9 @@ PairwiseFitnessRankNAR <- function(dat_fixed, muts, A_ids, B_ids) {
   out$wparaB <- d_b$fitness
   out$wparAb <- d_a$fitness
   out$wparAB <- d_ab$fitness
-  
+
   out <- out %>% filter(!is.na(mutIDA), !is.na(mutIDB))
-  
+
   return(out)
 }
 
@@ -840,12 +846,12 @@ d_combos <- read.table(paste0(DATA_PATH, "combos.csv"), header = F,
 
 # Load trait data
 # Run G matrix/genetic variance analysis
-d_qg <- data.table::fread(paste0(DATA_PATH, "slim_qg.csv"), header = F, 
-                          sep = ",", colClasses = c("integer", "factor", "factor", 
-                                                    rep("numeric", times = 12)), 
+d_qg <- data.table::fread(paste0(DATA_PATH, "slim_qg.csv"), header = F,
+                          sep = ",", colClasses = c("integer", "factor", "factor",
+                                                    rep("numeric", times = 12)),
                           col.names = c("gen", "seed", "modelindex", "meanH", "VA",
                                         "phenomean", "phenovar", "dist", "w", "deltaPheno",
-                                        "deltaw", "aZ", "bZ", "KZ", "KXZ"), 
+                                        "deltaw", "aZ", "bZ", "KZ", "KXZ"),
                           fill = T)
 
 # Add on optPerc
@@ -867,12 +873,12 @@ d_qg_optPerc <- d_qg %>% select(gen, seed, modelindex, optPerc, isAdapted) %>% f
 # transform IDs from matrices to a list form
 GetMatrixIDs <- function(matList) {
   lapply(matList, function(x) {
-    data.frame(optPerc = x$optPerc, 
-               seed = x$seed, 
-               modelindex = x$modelindex, 
+    data.frame(optPerc = x$optPerc,
+               seed = x$seed,
+               modelindex = x$modelindex,
                isAdapted = x$isAdapted)}) -> matList
-  
-  
+
+
   lapply(matList, function(x) {
     split(x, seq(nrow(x)))
   }) -> matList
@@ -886,7 +892,7 @@ GetMatrixIDs <- function(matList) {
 CalcECRA <- function(matList, id, noZ = F) {
   require(matrixcalc)
   require(Matrix)
-  
+
   PCAdata <- data.frame(
     ev = numeric(length(matList)),
     cev = numeric(length(matList)),
@@ -898,30 +904,30 @@ CalcECRA <- function(matList, id, noZ = F) {
     cev_KXZ = numeric(length(matList)),
     cev_KZ = numeric(length(matList))
   )
-  
+
   PCAdata <- PCAdata %>%
     mutate(optPerc = id$optPerc,
            seed = id$seed,
            modelindex = id$modelindex,
            clus = id$clus)
-  
+
   Hx <- function(x) {
     1/mean(1/x)
   }
-  
+
   Ix <- function(x) {
     var(x)/mean(x)^2
   }
-  
+
   for (i in seq_along(matList)) {
     # Run PCA
     g <- matList[[i]]
-    
+
     # If its ODE, remove K parameters
     if (all(g[1:2,] < 1e-5)) {
       g <- g[3:5, 3:5]
     }
-    
+
     # If we are a no Z run, remove the Z
     if (noZ) {
       # Z index changes depending on K+/K-
@@ -931,57 +937,57 @@ CalcECRA <- function(matList, id, noZ = F) {
         g <- g[-1, -1]
       }
     }
-    
-    
+
+
     # If the matrix isn't positive semi-definite, find the nearest PD
     if (!is.positive.semi.definite(g)) {
       g <- as.matrix(nearPD(g)$mat)
     }
-    
+
     pca <- eigen(g)
     k <- length(pca$values)
-    
+
     PCAdata$ev[i] <- mean(pca$values) #e
-    PCAdata$cev[i] <- Hx(pca$values) * (1 + (2*Ix(1/pca$values)) / (k+2) ) #c
-    PCAdata$res[i] <- sqrt(mean(pca$values^2)) * (1 - (Ix(pca$values^2) / (4*k+2) ) ) #r
-    PCAdata$aut[i] <- (Hx(pca$values) / mean(pca$values)) * (1 + 2 * (Ix(pca$values) + Ix(1/pca$values) - 1 + Hx(pca$values)/mean(pca$values) + 2 * Ix(pca$values) * Ix(1/pca$values)/(k+2))/(k+2)) #a
-    
+    PCAdata$cev[i] <- Hx(pca$values) * (1 + (Ix(1/pca$values)) / (k+1) ) #c
+    PCAdata$res[i] <- sqrt(mean(pca$values^2)) * (1 - (Ix(pca$values^2) / (8*(k+1)) ) ) #r
+    PCAdata$aut[i] <- (Hx(pca$values) / mean(pca$values)) * (1 + (Ix(pca$values) + Ix(1/pca$values) + 1 - Hx(pca$values)/mean(pca$values))/(k+1)) #a
+
     # What if we look at conditional evolvability of alpha and beta alone?
-    # Maybe certain values of KZ and KXZ are more conducive to producing 
+    # Maybe certain values of KZ and KXZ are more conducive to producing
     # phenotype changes via alpha and beta mutations?
     # Rearrange
     if (nrow(g) > 3 && !noZ) {
       g <- g[c(3:5, 1:2), c(3:5, 1:2)]
     }
-    
+
     if (nrow(g) > 3 && noZ) {
       g <- g[c(3:4, 1:2), c(3:4, 1:2)]
     }
-    
-    
+
+
     # conditional of trait y on the other traits x
     if (!noZ) {
       PCAdata$cev_z[i] <- g[1,1] - g[1,-1] %*% solve(g[-1, -1]) %*% g[-1,1]
       PCAdata$cev_a[i] <- g[2,2] - g[2,-2] %*% solve(g[-2, -2]) %*% g[-2,2]
       PCAdata$cev_b[i] <- g[3,3] - g[3,-3] %*% solve(g[-3, -3]) %*% g[-3,3]
     }
-    
+
     if (noZ) {
       PCAdata$cev_a[i] <- g[1,1] - g[1,-1] %*% solve(g[-1, -1]) %*% g[-1,1]
       PCAdata$cev_b[i] <- g[2,2] - g[2,-2] %*% solve(g[-2, -2]) %*% g[-2,2]
     }
-    
+
     if (nrow(g) > 3 && !noZ) {
       PCAdata$cev_KXZ[i] <- g[4,4] - g[4,-4] %*% solve(g[-4, -4]) %*% g[-4,4]
       PCAdata$cev_KZ[i] <- g[5,5] - g[5,-5] %*% solve(g[-5, -5]) %*% g[-5,5]
     }
-    
+
     if (nrow(g) > 3 && noZ) {
       PCAdata$cev_KXZ[i] <- g[3,3] - g[3,-3] %*% solve(g[-3, -3]) %*% g[-3,3]
       PCAdata$cev_KZ[i] <- g[4,4] - g[4,-4] %*% solve(g[-4, -4]) %*% g[-4,4]
     }
   }
-  
+
   return(PCAdata)
 }
 
@@ -995,18 +1001,18 @@ fn <- ifelse(PCASim, evolqg::PCAsimilarity, evolqg::KrzCor)
 if (group != "") {
   grps <- unique(x[,group])
   nGrps <- length(grps)
-  
-  
+
+
   # output data frame
   res <- data.frame(group1 = character(length(grps)^2),
                     group2 = character(length(grps)^2),
                     krzCor = numeric(length(grps)^2))
-  
+
   # Temporary data frame for filling inner loop
   res_tmp <- data.frame(group1 = character(length(grps)),
                         group2 = character(length(grps)),
                         krzCor = numeric(length(grps)))
-  
+
   for (i in seq_along(grps)) {
     for (j in seq_along(grps)) {
       # Sample matrices in different groups

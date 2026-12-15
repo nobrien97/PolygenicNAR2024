@@ -17,7 +17,7 @@ d_fx <- d_fx %>%
   filter(isAdapted, tau == 0.0125, r %in% r_subsample)
 
 # plot distribution of fitness effects
-ggplot(d_fx %>%
+ggplot(d_fx %>% filter(mutType != "5") %>%
          ungroup() %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
@@ -71,7 +71,7 @@ d_fx_propBen[d_fx_propBen$model == "Add", "mutType"] <- "2"
 
 # Summarise
 d_fx_propBen_sum <- d_fx_propBen %>%
-  group_by(model, mutType, r) %>%
+  group_by(model, mutType) %>%
   summarise(meanPropBen = mean(propBen),
             CIPropBen = CI(propBen))
 
@@ -82,7 +82,7 @@ ggplot(d_fx_propBen %>%
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance"),
        aes(x = mutType, y = propBen, colour = model)) +
-  facet_nested(r_title + log10(r) ~ .) +
+  #facet_nested(r_title + log10(r) ~ .) +
   geom_quasirandom(shape = 1, dodge.width = 0.9, varwidth = T, na.rm = F) +
   geom_point(data = d_fx_propBen_sum %>% ungroup() %>%
                mutate(r_title = "Recombination rate (log10)",
@@ -205,6 +205,22 @@ ggsave("plt_ben_muts_s.png", plt_ben_muts_s, dpi = 350,
        width = 6, height = 4, device = png)
 
 
+leg <- get_legend(plt_propben_muts_wholewalk)
+
+# Combine Fig 8 - 9
+plt_benmuts <- plot_grid(plt_propben_muts_wholewalk + theme(legend.position = "none"),
+          plt_ben_muts_s + theme(legend.position = "none"),
+          nrow = 1,
+          labels = "AUTO", align = "h",
+          axis = "bt")
+
+plt_benmuts <- plot_grid(plt_benmuts,
+          leg,
+          nrow = 2,
+          rel_heights = c(1, 0.1))
+ggsave("plt_benmuts.png", plt_benmuts, dpi = 350, bg = "white",
+       width = 12, height = 5, device = png)
+
 # GLS - fitness effect of beneficial mutations
 
 summary(gls.s.km <- gls(s ~ mutType, (d_fx_ben %>% filter(model == "ODE")),
@@ -296,6 +312,11 @@ summary(gls.numfix)
 plot(gls.numfix)
 anova(gls.numfix)
 
+# Marginal means
+em.numfix <- emmeans(gls.numfix, ~ model)
+summary(em.numfix, infer = T)
+pairs(em.numfix, simple = "model")
+
 ggplot(d_fix_n %>%
          mutate(r_title = "Recombination rate (log10)"),
        aes(x = mutType, y = nFixations,
@@ -311,6 +332,23 @@ ggplot(d_fix_n %>%
   theme_bw() +
   theme(text = element_text(size = 14),
         legend.position = "bottom")
+
+# Age of fixations
+ggplot(d_fix_n %>%
+         mutate(r_title = "Recombination rate (log10)"),
+       aes(x = mutType, y = meanFixGen,
+           colour = model)) +
+  facet_nested(r_title + log10(r) ~ .) +
+  geom_boxplot() +
+  scale_x_discrete(labels = parse(text = mutTypes_vec)) +
+  labs(x = "Molecular component",
+       y = "Mean fixation generation",
+       colour = "Model") +
+  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
+                      labels = c("Additive", "K+", "K-")) +
+  theme_bw() +
+  theme(text = element_text(size = 14),
+        legend.position = "none")
 
 # Among models - no difference between components
 d_fix_n <- d_fix %>%

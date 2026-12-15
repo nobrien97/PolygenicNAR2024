@@ -365,7 +365,7 @@ ggplot(h2_pd_dist, aes(x = factor(0), y = dist / meanValue)) +
   theme_bw() +
   theme(text = element_text(size = 12),
         axis.text.x = element_blank(),
-        axis.ticks.x = element_blank)
+        axis.ticks.x = element_blank())
 
 quantile(h2_pd_dist$dist / h2_pd_dist$meanValue)
 

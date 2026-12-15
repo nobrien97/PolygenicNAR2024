@@ -52,6 +52,57 @@ d_adapted_fig_prop <- d_qg %>%
             pAdapted = mean(isAdapted)
   )
 
+# Fig 1 - Survivorship curve
+d_qg %>%
+  distinct() %>%
+  group_by(seed, modelindex) %>%
+  mutate(timeToAdapt = first(gen[gen > 50000 & between(phenomean, 1.9, 2.1)]) - 50000) %>%
+  ungroup() %>%
+  filter(gen > 50000, r %in% r_subsample) %>%
+  select(modelindex, seed, model, r, timeToAdapt) %>%
+  group_by(modelindex, seed, model, r) %>%
+  slice_head(n = 1) %>%
+  mutate(status = !is.na(timeToAdapt),
+         status = factor(status, levels = c("FALSE", "TRUE"),
+                         labels = c("Maladapted", "Adapted"))) %>%
+  ungroup() -> d_qg_surv
+
+d_qg_surv$timeToAdapt[is.na(d_qg_surv$timeToAdapt)] <- 10000
+
+d_qg_surv <- d_qg_surv %>%
+  mutate(r = factor(r, levels = r_subsample, labels = c("Low", "Intermediate", "High")),
+         model_r = interaction(model, r, sep = "."))
+
+# Proportion adapted as stacked area plot
+d_surv <- cuminc(Surv(timeToAdapt, status) ~ model_r, 
+                      data = d_qg_surv)$tidy %>%
+  rename(Adapted = cum.event,
+         model_r = strata) %>%
+  mutate(Maladapted = 1 - (Adapted/48),
+         Adapted = Adapted/48) %>%
+  pivot_longer(cols = c(Adapted, Maladapted),
+               names_to = "category",
+               values_to = "p") %>%
+  select(time, model_r, category, p)
+
+d_surv <- d_surv %>% 
+  separate_wider_delim(model_r, names = c("model", "r"), delim = ".")
+
+ggplot(d_surv,
+       aes(x = time, y = p, fill = category)) +
+  facet_nested("Recombination rate" + r ~ "Model" + model) +
+  geom_area() +
+  scale_fill_manual(values = rev(paletteer_d("MetBrewer::Egypt", n = 2))) +
+  labs(x = "Generations post-optimum shift", y = "Proportion of simulations", fill = "Outcome") +
+  scale_x_continuous(labels = scales::comma) +
+  theme_bw() +
+  theme(legend.position = "bottom",
+        text = element_text(size = 12))
+ggsave("plt_surv.png", device = png, bg = "white", height = 6, width = 9)
+
+
+
+
 # Small fx only: Fig. 1
 SPACER <- 0.2
 ggplot(d_adapted_sum %>% filter(tau == 0.0125, r %in% r_subsample),
@@ -59,12 +110,12 @@ ggplot(d_adapted_sum %>% filter(tau == 0.0125, r %in% r_subsample),
   facet_grid(log10(r)~nloci) +
   geom_line() +
   geom_hline(yintercept = 2, linetype = "dashed") +
-  geom_text(data = d_adapted_fig_prop %>% 
+  geom_text(data = d_adapted_fig_prop %>%
               filter(gen == -500, tau == 0.0125, r %in% r_subsample) %>%
-              mutate(pAdapted = round(pAdapted, digits = 3)), 
-            aes(x = 7500, 
-                y = 0.8 + SPACER * as.numeric(factor(model, levels = c("Add", "K", "ODE"))), 
-                label = paste("p =", pAdapted), colour = model),
+              mutate(pAdapted = round(pAdapted, digits = 3)),
+            aes(x = 6500,
+                y = 0.85 + SPACER * as.numeric(factor(model, levels = c("Add", "K", "ODE"))),
+                label = paste("p =", pAdapted), colour = model, hjust = 0),
             show.legend = F) +
   geom_ribbon(aes(ymin = meanPhenomean - sdPhenomean,
                   ymax = meanPhenomean + sdPhenomean, fill = model), colour = NA,
@@ -350,9 +401,7 @@ d_prop_adapted_rs <- d_qg_rs %>% group_by(model, nloci, tau, r) %>%
 # Average over nloci
 # How many adapted in low recombination scenarios?
 d_prop_adapted_rs <- d_qg_rs %>%
-  mutate(r_cut = cut(r, breaks = c(0, 1e-7, 1),
-                     labels = c("Low", "High"))) %>%
-  group_by(model, tau, r_cut) %>%
+  group_by(model, tau, log10(r)) %>%
   filter(gen == 59950) %>%
   summarise(n = n(),
             nAdapted = sum(isAdapted),
@@ -446,6 +495,41 @@ plot_grid(plt_rs,
           nrow = 2,
           rel_heights = c(1, 0.1))
 ggsave("plt_rs.png", width = 7, height = 5, device = png, bg = "white")
+
+# Compare key molecular components
+t_rs_key <- (d_qg_rs %>%
+                    group_by(seed, model, r) %>%
+                    summarise(covZ_aZ = cor(deltaPheno, aZ),
+                              covZ_bZ = cor(deltaPheno, bZ),
+                              covZ_KZ = cor(deltaPheno, KZ),
+                              covZ_KXZ = cor(deltaPheno, KXZ)) %>%
+                    ungroup() %>%
+                    group_by(seed, model, r) %>%
+                    mutate(
+                      keyTrait = match(max(abs(covZ_aZ), abs(covZ_bZ),
+                                           abs(covZ_KZ), abs(covZ_KXZ), na.rm = T),
+                                       c(abs(covZ_aZ), abs(covZ_bZ),
+                                         abs(covZ_KZ), abs(covZ_KXZ)))) %>%
+                    ungroup() %>%
+                    select(model, r, keyTrait))
+
+t_rs_key %>%
+  group_by(model) %>%
+  summarise(nKey_aZ = sum(keyTrait == 1),
+            nKey_bZ = sum(keyTrait == 2),
+            nKey_KZ = sum(keyTrait == 3),
+            nKey_KXZ = sum(keyTrait == 4)) %>%
+  pivot_longer(cols = starts_with("nKey"),
+               names_prefix = "nKey_",
+               names_to = "key",
+               values_to = "n") %>%
+  mutate(p = n / (48*3)) # 3 recombination treatments
+
+
+summary(lm(keyTrait ~ model + factor(log10(r)),
+    data = t_rs_key))
+
+fisher.test(table(t_rs_key %>% filter(model == "K") %>% select(-model)))
 
 # Plot heterozygosity over time - elevated in K+ if balancing selection is maintaining
 # polymorphism
