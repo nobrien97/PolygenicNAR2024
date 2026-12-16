@@ -58,9 +58,10 @@ d_qg %>%
   group_by(seed, modelindex) %>%
   mutate(timeToAdapt = first(gen[gen > 50000 & between(phenomean, 1.9, 2.1)]) - 50000) %>%
   ungroup() %>%
-  filter(gen > 50000, r %in% r_subsample) %>%
-  select(modelindex, seed, model, r, timeToAdapt) %>%
-  group_by(modelindex, seed, model, r) %>%
+  filter(gen > 50000, r %in% r_subsample,
+         nloci == 1024 | nloci == 4, tau == 0.0125) %>%
+  select(modelindex, seed, model, r, nloci, timeToAdapt) %>%
+  group_by(modelindex, seed, model, nloci, r) %>%
   slice_head(n = 1) %>%
   mutate(status = !is.na(timeToAdapt),
          status = factor(status, levels = c("FALSE", "TRUE"),
@@ -70,8 +71,7 @@ d_qg %>%
 d_qg_surv$timeToAdapt[is.na(d_qg_surv$timeToAdapt)] <- 10000
 
 d_qg_surv <- d_qg_surv %>%
-  mutate(r = factor(r, levels = r_subsample, labels = c("Low", "Intermediate", "High")),
-         model_r = interaction(model, r, sep = "."))
+  mutate(model_r = interaction(model, r, nloci, sep = "_"))
 
 # Proportion adapted as stacked area plot
 d_surv <- cuminc(Surv(timeToAdapt, status) ~ model_r, 
@@ -85,20 +85,49 @@ d_surv <- cuminc(Surv(timeToAdapt, status) ~ model_r,
                values_to = "p") %>%
   select(time, model_r, category, p)
 
-d_surv <- d_surv %>% 
-  separate_wider_delim(model_r, names = c("model", "r"), delim = ".")
+d_surv <- d_surv %>%
+  separate_wider_delim(model_r, names = c("model", "r", "nloci"), delim = "_") %>%
+  mutate(r = as.numeric(r),
+         nloci = as.numeric(nloci),
+         model = factor(model, levels = c("Add", "K", "ODE"),
+                        labels = c("Additive", "K+", "K-")))
 
-ggplot(d_surv,
+ggplot(d_surv %>% filter(nloci == 4),
        aes(x = time, y = p, fill = category)) +
-  facet_nested("Recombination rate" + r ~ "Model" + model) +
+  facet_nested("Recombination rate (log10)" + log10(r) ~ "Model" + model) +
   geom_area() +
   scale_fill_manual(values = rev(paletteer_d("MetBrewer::Egypt", n = 2))) +
   labs(x = "Generations post-optimum shift", y = "Proportion of simulations", fill = "Outcome") +
   scale_x_continuous(labels = scales::comma) +
   theme_bw() +
   theme(legend.position = "bottom",
-        text = element_text(size = 12))
-ggsave("plt_surv.png", device = png, bg = "white", height = 6, width = 9)
+        text = element_text(size = 12)) -> plt_surv_nloci4
+
+ggplot(d_surv %>% filter(nloci == 1024),
+       aes(x = time, y = p, fill = category)) +
+  facet_nested("Recombination rate (log10)" + log10(r) ~ "Model" + model) +
+  geom_area() +
+  scale_fill_manual(values = rev(paletteer_d("MetBrewer::Egypt", n = 2))) +
+  labs(x = "Generations post-optimum shift", y = "Proportion of simulations", fill = "Outcome") +
+  scale_x_continuous(labels = scales::comma) +
+  theme_bw() +
+  theme(legend.position = "bottom",
+        text = element_text(size = 12)) -> plt_surv_nloci1024
+
+leg <- get_legend(plt_surv_nloci1024)
+
+plt_surv <- plot_grid(plt_surv_nloci4 + theme(legend.position = "none"),
+                      plt_surv_nloci1024 + theme(legend.position = "none"),
+                      nrow = 2,
+                      labels = "AUTO")
+
+plot_grid(plt_surv,
+          leg,
+          nrow = 2,
+          rel_heights = c(1, 0.1))
+
+ggsave("plt_surv.png", device = png, dpi = 600, 
+       bg = "white", height = 9, width = 7.6)
 
 
 
