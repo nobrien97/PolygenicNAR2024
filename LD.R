@@ -108,6 +108,33 @@ ggplot(d_ld_dist_hist %>%
 plt_ld_sml
 ggsave("plt_ld_sml.png", device = png, width = 9, height = 6)
 
+# Plot the variance instead of the distribution
+d_ld_var <- d_ld %>%
+  filter(nloci == 1024, tau == 0.0125, isAdapted == T, r %in% r_subsample,
+         gen > 50050) %>%
+  mutate(varD = sdD^2) %>%
+  group_by(model, r) %>%
+  summarise(
+    meanVarD = mean(varD, na.rm = T),
+    CIVarD = CI(varD, na.rm = T)
+    )
+  
+ggplot(d_ld_var,
+       aes(x = model, y = meanVarD, fill = model)) +
+  facet_nested("Recombination rate (log10)" + log10(r) ~ .) +
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = meanVarD - CIVarD, ymax = meanVarD + CIVarD),
+                colour = "black", width = 0.3) +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
+                      guide = "none") +
+  scale_x_discrete(labels = c("Additive", "K+", "K-")) +
+  labs(x = "Model", y = "Mean variance in D") +
+  theme_bw() + 
+  theme(text = element_text(size = 14), legend.position = "none") -> plt_ld_var
+plt_ld_var
+ggsave("plt_ld_var.png", device = png, width = 4.2, height = 7.2, dpi = 600)
+
+
 #################################
 # Frequency adjusted
 d_ld_freq <- d_ld_freq %>%

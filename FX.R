@@ -76,26 +76,20 @@ d_fx_propBen_sum <- d_fx_propBen %>%
             CIPropBen = CI(propBen))
 
 # Proportion of beneficial mutations per molecular component - Fig 8
-ggplot(d_fx_propBen %>%
+ggplot(d_fx_propBen_sum %>%
          ungroup() %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance"),
-       aes(x = mutType, y = propBen, colour = model)) +
-  #facet_nested(r_title + log10(r) ~ .) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, varwidth = T, na.rm = F) +
-  geom_point(data = d_fx_propBen_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)",
-                      nloci_title = "Number of loci",
-                      tau_title = "Mutational effect size variance"),
-             aes(x = mutType, y = meanPropBen, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
+       aes(x = mutType, y = meanPropBen, fill = model)) +
+  geom_col(colour = "black", position = position_dodge(0.9)) +
+  geom_errorbar(aes(ymin = meanPropBen - CIPropBen, ymax = meanPropBen + CIPropBen),
+                width = 0.3, colour = "black", position = position_dodge(0.9)) +
   scale_x_discrete(labels = parse(text = mutTypes_vec)) +
   labs(x = "Molecular component",
        y = "Proportion of beneficial mutations",
-       colour = "Model") +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
+       fill = "Model") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
                       labels = c("Additive", "K+", "K-")) +
   theme_bw() +
   theme(text = element_text(size = 14),
@@ -177,25 +171,20 @@ d_fx_ben_sum <- d_fx_ben %>%
             CIBen = CI(s))
 
 # Average effect size of mutations per model/molecular component - Fig. 9
-ggplot(d_fx_ben %>%
+ggplot(d_fx_ben_sum %>%
          ungroup() %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance"),
-       aes(x = mutType, y = s, colour = model)) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, varwidth = T, na.rm = F) +
-  geom_point(data = d_fx_ben_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)",
-                      nloci_title = "Number of loci",
-                      tau_title = "Mutational effect size variance"),
-             aes(x = mutType, y = meanBen, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
+       aes(x = mutType, y = meanBen, fill = model)) +
+  geom_col(colour = "black", position = position_dodge(0.9)) +
+  geom_errorbar(aes(ymin = meanBen - CIBen, ymax = meanBen + CIBen),
+                colour = "black", width = 0.3, position = position_dodge(0.9)) +
   scale_x_discrete(labels = parse(text = mutTypes_vec)) +
   labs(x = "Molecular component",
        y = "Average fitness effect\nof beneficial mutations",
-       colour = "Model") +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
+       fill = "Model") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
                       labels = c("Additive", "K+", "K-")) +
   theme_bw() +
   theme(text = element_text(size = 14),
@@ -218,8 +207,9 @@ plt_benmuts <- plot_grid(plt_benmuts,
           leg,
           nrow = 2,
           rel_heights = c(1, 0.1))
-ggsave("plt_benmuts.png", plt_benmuts, dpi = 350, bg = "white",
-       width = 12, height = 5, device = png)
+plt_benmuts
+ggsave("plt_benmuts.png", plt_benmuts, dpi = 600, bg = "white",
+       width = 8.7, height = 4.3, device = png)
 
 # GLS - fitness effect of beneficial mutations
 

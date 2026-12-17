@@ -101,7 +101,7 @@ ggplot(d_surv %>% filter(nloci == 4),
   scale_x_continuous(labels = scales::comma) +
   theme_bw() +
   theme(legend.position = "bottom",
-        text = element_text(size = 12)) -> plt_surv_nloci4
+        text = element_text(size = 14)) -> plt_surv_nloci4
 
 ggplot(d_surv %>% filter(nloci == 1024),
        aes(x = time, y = p, fill = category)) +
@@ -112,12 +112,14 @@ ggplot(d_surv %>% filter(nloci == 1024),
   scale_x_continuous(labels = scales::comma) +
   theme_bw() +
   theme(legend.position = "bottom",
-        text = element_text(size = 12)) -> plt_surv_nloci1024
+        text = element_text(size = 14)) -> plt_surv_nloci1024
 
 leg <- get_legend(plt_surv_nloci1024)
 
-plt_surv <- plot_grid(plt_surv_nloci4 + theme(legend.position = "none"),
-                      plt_surv_nloci1024 + theme(legend.position = "none"),
+plt_surv <- plot_grid(plt_surv_nloci4 + theme(legend.position = "none",
+                                              panel.spacing = unit(1, "lines")),
+                      plt_surv_nloci1024 + theme(legend.position = "none",
+                                                 panel.spacing = unit(1, "lines")),
                       nrow = 2,
                       labels = "AUTO")
 
@@ -127,7 +129,7 @@ plot_grid(plt_surv,
           rel_heights = c(1, 0.1))
 
 ggsave("plt_surv.png", device = png, dpi = 600, 
-       bg = "white", height = 9, width = 7.6)
+       bg = "white", height = 9.2, width = 8.5)
 
 
 
@@ -448,28 +450,55 @@ d_adapted_rs_sum <- d_qg_rs %>%
             meanPhenovar = mean(phenovar),
             sdPhenovar = sd(phenovar))
 
-# Small fx only
-ggplot(d_adapted_rs_sum %>% filter(tau == 0.0125, r %in% r_subsample),
-       aes(x = gen, y = meanPhenomean, colour = model),
-       group = as.factor(seed)) +
-  geom_hline(aes(yintercept = 2), linetype = "dashed") +
-  facet_nested("Recombination rate (log10)" + log10(r) ~ .) +
-  geom_line() +
-  geom_ribbon(aes(ymin = meanPhenomean - sdPhenomean,
-                  ymax = meanPhenomean + sdPhenomean, fill = model), colour = NA,
-              alpha = 0.2) +
+d_qg_rs %>%
+  distinct() %>%
+  group_by(seed, modelindex) %>%
+  mutate(timeToAdapt = first(gen[gen > 50000 & between(phenomean, 1.9, 2.1)]) - 50000) %>%
+  ungroup() %>%
+  filter(gen > 50000) %>%
+  select(modelindex, seed, model, r, timeToAdapt) %>%
+  group_by(modelindex, seed, model, r) %>%
+  slice_head(n = 1) %>%
+  mutate(status = !is.na(timeToAdapt),
+         status = factor(status, levels = c("FALSE", "TRUE"),
+                         labels = c("Maladapted", "Adapted"))) %>%
+  ungroup() -> d_qg_rs_surv
+
+d_qg_rs_surv$timeToAdapt[is.na(d_qg_rs_surv$timeToAdapt)] <- 10000
+
+d_qg_rs_surv <- d_qg_rs_surv %>%
+  mutate(model_r = interaction(model, r, sep = "_"))
+
+# Proportion adapted as stacked area plot
+d_surv_rs <- cuminc(Surv(timeToAdapt, status) ~ model_r, 
+                 data = d_qg_rs_surv)$tidy %>%
+  rename(Adapted = cum.event,
+         model_r = strata) %>%
+  mutate(Maladapted = 1 - (Adapted/48),
+         Adapted = Adapted/48) %>%
+  pivot_longer(cols = c(Adapted, Maladapted),
+               names_to = "category",
+               values_to = "p") %>%
+  select(time, model_r, category, p)
+
+d_surv_rs <- d_surv_rs %>%
+  separate_wider_delim(model_r, names = c("model", "r"), delim = "_") %>%
+  mutate(r = as.numeric(r),
+         model = factor(model, levels = c("Add", "K", "ODE"),
+                        labels = c("Additive", "K+", "K-")))
+
+ggplot(d_surv_rs,
+       aes(x = time, y = p, fill = category)) +
+  facet_nested("Recombination rate (log10)" + log10(r) ~ "Model" + model) +
+  geom_area() +
+  scale_fill_manual(values = rev(paletteer_d("MetBrewer::Egypt", n = 2))) +
+  labs(x = "Generations post-optimum shift", y = "Proportion of simulations", fill = "Outcome") +
   scale_x_continuous(labels = scales::comma) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
-                      labels = c("K+", "K-")) +
-  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
-                    labels = c("K+", "K-"), guide = "none") +
-  labs(x = "Generations post-optimum shift", y = "Mean phenotype",
-       colour = "Model") +
   theme_bw() +
-  theme(legend.position = "bottom", text = element_text(size = 12),
-        panel.spacing = unit(0.75, "lines")) -> plt_rs_walk
-plt_rs_walk
-ggsave("plt_adapt_rs.png", width = 6, height = 5, device = png)
+  theme(legend.position = "bottom",
+        text = element_text(size = 14),
+        panel.spacing = unit(1, "lines")) -> plt_rs_walk
+
 
 # Plot the simulations where different molecular components contributed to
 # adaptation
@@ -500,30 +529,23 @@ d_rs_key <- d_qg_rs %>%
 ggplot(d_rs_key,
        aes(x = key, y = n / 48, fill = model)) +
   facet_nested("Recombination rate (log10)" + factor(log10(r)) ~ .) +
-  geom_col(position = position_dodge(0.9)) +
-#  geom_boxplot(position = position_dodge(0.9)) +
+  geom_col(position = position_dodge(0.9), colour = "black") +
   scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-")) +
   scale_x_discrete(labels = parse(text = burnin_labels[1:4])) +
   labs(x = "Key molecular component", y = "Proportion of replicates",
        fill = "Model") +
   theme_bw() +
-  theme(legend.position = "bottom", text = element_text(size = 12)) -> plt_rs_keytraits
+  theme(legend.position = "bottom", text = element_text(size = 14)) -> plt_rs_keytraits
 
-leg <- get_legend(plt_rs_keytraits)
-
-plt_rs <- plot_grid(plt_rs_walk + theme(legend.position = "none"),
-            plt_rs_keytraits + theme(legend.position = "none"),
+plt_rs <- plot_grid(plt_rs_walk,
+            plt_rs_keytraits,
             nrow = 1,
             rel_widths = c(1, 0.5),
-            align = "h",
             labels = "AUTO")
-
-plot_grid(plt_rs,
-          leg,
-          nrow = 2,
-          rel_heights = c(1, 0.1))
-ggsave("plt_rs.png", width = 7, height = 5, device = png, bg = "white")
+plt_rs
+ggsave("plt_rs.png", width = 10, height = 5.2, device = png, dpi = 600, 
+       bg = "white")
 
 # Compare key molecular components
 t_rs_key <- (d_qg_rs %>%

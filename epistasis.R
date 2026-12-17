@@ -16,7 +16,8 @@ d_epi_means_plt <- d_epi_means_plt %>%
 
 # Average over nloci, r, and optPerc (no effect)
 d_epi_means_plt %>%
-  group_by(model) %>%
+  filter(optPerc == "[0.9, Inf)", nloci == 1024, log10(r) == -1) %>%
+  group_by(model, r) %>%
   summarise(meanEW = mean(meanEW),
             CIEW = mean((sdEW / sqrt(count)) * qnorm(0.975)),
             minEW = mean(minEW),
@@ -27,8 +28,10 @@ d_epi_means_plt %>%
             q975EW = mean(q975EW),
             maxEW = mean(maxEW),
             meanFreqAboveDB = mean(freqAboveDB),
-            CIFreqAboveDB = CI(freqAboveDB),
-            n = sum(count)) -> d_epi_means_plt2
+            z = qnorm(1 - 0.05/2),
+            n = sum(count),
+            CI_min = (freqAboveDB + c(-1,1)*z*sqrt(freqAboveDB*(1-freqAboveDB)/n))[1],
+            CI_max = (freqAboveDB + c(-1,1)*z*sqrt(freqAboveDB*(1-freqAboveDB)/n))[2]) -> d_epi_means_plt2
 
 # Plot box plots of fitness epistasis
 ggplot(d_epi_means_plt2, 
@@ -41,7 +44,7 @@ ggplot(d_epi_means_plt2,
   scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
                       guide = "none") +
   scale_x_discrete(labels = c("Additive", "K+", "K-")) +
-  theme(text = element_text(size = 12), legend.position = "none") -> plt_ew_db
+  theme(text = element_text(size = 14), legend.position = "none") -> plt_ew_db
 plt_ew_db
 
 # Plot % above drift barrier
@@ -49,20 +52,18 @@ ggplot(d_epi_means_plt2 %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance"), 
-       aes(x = model, y = meanFreqAboveDB, fill = model, colour = model)) +
-  geom_point() +
-  geom_errorbar(aes(ymin = meanFreqAboveDB - CIFreqAboveDB,
-                    ymax = meanFreqAboveDB + CIFreqAboveDB), width = 0.2) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
-                      guide = "none") +
+       aes(x = model, y = meanFreqAboveDB, fill = model)) +
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = CI_min,
+                    ymax = CI_max), width = 0.2, colour = "black") +
   scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
                       guide = "none") +
   labs(x = "Model", y = "Proportion of samples with\nnon-negligible fitness epistasis", 
        fill = "Model") +
   scale_x_discrete(labels = c("Additive", "K+", "K-")) +
-  scale_y_continuous(limits = c(0, 0.03)) +
+  #scale_y_continuous(limits = c(0, 0.03)) +
   theme_bw() +
-  theme(text = element_text(size = 12)) -> plt_ew_freq_db
+  theme(text = element_text(size = 14)) -> plt_ew_freq_db
 plt_ew_freq_db
 
 # Per molecular component epistasis
@@ -77,7 +78,7 @@ d_epi_means_pc_plt <- AddCombosToDF(d_epi_means_percomp %>%
                                    mutate(modelindex = as.factor(modelindex)))
 
 d_epi_means_pc_plt <- d_epi_means_pc_plt %>%
-  filter(tau == 0.0125, r %in% r_subsample,
+  filter(tau == 0.0125, r == 0.1, nloci == 1024, optPerc == "[0.9, Inf)", #%in% r_subsample, nloci == 1024,
          model != "Add")
 
 # Average over r, nloci and optPerc
@@ -100,7 +101,9 @@ d_epi_means_pc_plt %>%
             q975EW = mean(q975EW),
             maxEW = mean(maxEW),
             meanFreqAboveDB = mean(freqAboveDB),
-            CIFreqAboveDB = se(freqAboveDB),
+            z = qnorm(1 - 0.05/2),
+            CI_min = (freqAboveDB + c(-1,1)*z*sqrt(freqAboveDB*(1-freqAboveDB)/count))[1],
+            CI_max = (freqAboveDB + c(-1,1)*z*sqrt(freqAboveDB*(1-freqAboveDB)/count))[2],
             n = sum(count)) -> d_epi_means_pc_plt_sum
 
 
@@ -163,22 +166,20 @@ ggplot(d_epi_means_pc_plt_sum %>% filter(molCompLabel %in% KXZ_comparisons) %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance"), 
-       aes(x = molCompLabel, y = meanFreqAboveDB, fill = model, colour = model)) +
-  geom_point() +
-  geom_errorbar(aes(ymin = meanFreqAboveDB - CIFreqAboveDB,
-                    ymax = meanFreqAboveDB + CIFreqAboveDB), width = 0.5) +
+       aes(x = molCompLabel, y = meanFreqAboveDB, fill = model)) +
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = CI_min,
+                    ymax = CI_max), width = 0.3,
+                colour = "black") +
   scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, 
                                          direction = -1)[2:3],
                     guide = "none") +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, 
-                                           direction = -1)[2:3],
-                      guide = "none") +
   labs(x = "Molecular component comparison", 
        y = "Proportion of samples with\nnon-negligible fitness epistasis", 
        fill = "Model") +
   scale_x_discrete(labels = parse(text = KXZ_comparisons)) +
   theme_bw() +
-  theme(text = element_text(size = 12)) -> plt_freq_pc_db_KXZ
+  theme(text = element_text(size = 14)) -> plt_freq_pc_db_KXZ
 plt_freq_pc_db_KXZ
 ggsave("plt_ew_freq_pc_KXZ.png", width = 5, height = 5, device = png)
 
@@ -195,7 +196,7 @@ ggplot(d_epi_means_pc_plt_sum %>% filter(molCompLabel %in% KXZ_comparisons),
   scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, 
                                            direction = -1)[2:3],
                       guide = "none") +
-  theme(text = element_text(size = 12), legend.position = "none") -> plt_ew_pc_db_KXZ
+  theme(text = element_text(size = 14), legend.position = "none") -> plt_ew_pc_db_KXZ
 plt_ew_pc_db_KXZ
 
 
@@ -207,7 +208,7 @@ plt_ew <- plot_grid(plt_ew_db, plt_ew_pc_db_KXZ,
                     ncol = 2,
                     labels = "AUTO")
 plt_ew
-ggsave("plt_ew_KXZ.png", dpi = 350, width = 9, height = 7, device = png)
+ggsave("plt_ew_KXZ.png", dpi = 600, width = 10, height = 7.5, device = png)
 
 
 # Table of results

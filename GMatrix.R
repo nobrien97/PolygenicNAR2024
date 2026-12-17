@@ -9,9 +9,9 @@ d_h2_sum <- d_h2 %>%
   filter(r %in% r_subsample) %>%
   group_by(optPerc, model, tau, r, method, isAdapted) %>%
   summarise(meanH2Z = mean(h2_Z, na.rm = T),
-                   seH2Z = se(h2_Z, na.rm = T),
+                   CIH2Z = CI(h2_Z, na.rm = T),
                    meanVAZ = mean(VA_Z, na.rm = T),
-                   seVAZ = se(VA_Z, na.rm = T))
+                   CIVAZ = CI(VA_Z, na.rm = T))
 d_h2_sum$model <- as.factor(d_h2_sum$model)
 
 # Additive variance
@@ -30,7 +30,7 @@ ggplot(d_h2 %>% filter(isAdapted) %>%
                       tau_title = "Mutational effect size variance") %>%
                filter(method == "mkr", r %in% r_subsample, tau == 0.0125),
              aes(x = optPerc, y = meanVAZ, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
+             shape = 21, fill = "white", size = 2, position = position_dodge(0.9),
              stroke = 1) +
   coord_cartesian(ylim = c(0, 0.2)) +
   labs(x = "Progress to the optimum",
@@ -45,6 +45,32 @@ ggplot(d_h2 %>% filter(isAdapted) %>%
         legend.position = "bottom")
 ggsave("plt_va_sml.png", device = png, bg = "white",
        width = 560*4, height = (980*4)/3, dpi = 350, units = "px")
+
+ggplot(d_h2_sum %>% filter(isAdapted) %>%
+         mutate(r_title = "Recombination rate (log10)",
+                nloci_title = "Number of loci",
+                tau_title = "Mutational effect size variance") %>%
+         filter(method == "mkr", r %in% r_subsample, tau == 0.0125),
+  aes(x = optPerc, y = meanVAZ, fill = model)) + 
+  facet_nested(r_title + log10(r) ~ .) +
+  geom_col(colour = "black", 
+           position = position_dodge(0.9)) +
+  geom_errorbar(aes(ymin = meanVAZ - CIVAZ, ymax = meanVAZ + CIVAZ),
+                colour = "black", width = 0.3, position = position_dodge(0.9)) +
+  coord_cartesian(ylim = c(0, 0.2)) +
+  labs(x = "Progress to the optimum",
+       y = TeX("Mean additive variance $(V_A)$"),
+       fill = "Model") +
+  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
+                      labels = c("Additive", "K+", "K-")) +
+  theme_bw() +
+  guides(colour = guide_legend(override.aes=list(shape = 15, size = 5))) +
+  theme(text = element_text(size = 14),
+        legend.position = "bottom")
+ggsave("plt_va.png", device = png, bg = "white",
+       width = 4.2, height = 6.8, dpi = 600)
+
 
 # Larger effects
 ggplot(d_h2 %>% filter(isAdapted) %>%
@@ -240,34 +266,6 @@ dist_matrix <- distanceMatrix(h2_mat)
 colnames(dist_matrix) <- paste("Matrix", 1:nrow(dist_matrix))
 rownames(dist_matrix) <- colnames(dist_matrix)
 
-# Clustering based on distance
-# hc <- hclust(as.dist(dist_matrix), method="average")
-# plot(as.phylo(hc), type="phylogram", main="Phylogenetic Tree of G Matrices")
-
-# number of clusters: 2 seems to be the best
-# elbow plot
-# fviz_nbclust(dist_matrix, kmeans, method = "wss", k.max = 24) + theme_minimal() + ggtitle("the Elbow Method")
-#
-# # dendrogram
-# png(file = "dendrogram_totaldist_noZ.png",
-#     height = 2250/2, width = 2250, units = "px")
-# par(lwd=2, mar=c(8,8,8,8))
-# plot(hc, main = "Power Euclidean distances between molecular G matrices", labels = F,
-#      cex.main = 2, cex.lab = 2, xlab = "", sub = "", axes = F)
-# rect.hclust(hc, 2, border = 2)
-# axis(2, lwd = 2, cex.axis = 2)
-# dev.off()
-
-
-# clus <- cutree(hc, 2)
-# g <- split(names(clus), clus)
-# g <- lapply(g, function(x) as.numeric(substring(x, 8)))
-#
-# phylo <- as.phylo(hc)
-# phylo <- as_tibble(phylo)
-# phylo$label <- as.numeric(substring(phylo$label, 8))
-# phylo <- as.phylo(phylo)
-
 id <- rbindlist(cov_matrix_modelindex,
                 fill = T)
 id$label <- as.character(1:nrow(id))
@@ -279,67 +277,6 @@ id$nloci_group[id$nloci == 1024] <- "[1024]"
 id$nloci_group <- factor(id$nloci_group, levels = c("[4, 64)", "[64, 256]", "[1024]"))
 
 id$clus <- -1
-# # add cluster
-# for (i in 1:length(g)) {
-#   idx <- g[[i]]
-#   id[idx,"clus"] <- i
-# }
-
-# with id, check how frequent genetic architectures are with the clusters
-# tab <- table(id$clus, id$model)
-# names(dimnames(tab)) <- c("cluster", "model")
-# tab <- as.data.frame(tab)
-
-# Model describes the clustering
-# glm.clus <- glm(Freq~model,family=poisson(),data=tab)
-# summary(glm.clus)
-# report::report(glm.clus)
-#
-# id %>% ungroup() %>%
-#   group_by(model, clus) %>%
-#   summarise(n = n()) %>%
-#   ungroup() %>%
-#   group_by(clus) %>%
-#   mutate(prop = n/sum(n)) -> cluster_percs
-#
-# phylo <- full_join(as.phylo(phylo), id, by = "label")
-#
-# clus_palette <- paletteer_d("ggsci::nrc_npg", 3)
-
-# # Tree: Fig. 5
-# ggtree(phylo, aes(colour = as.factor(model)), open.angle = 90, layout="equal_angle") +
-#   geom_tippoint(size = 2) +
-#   scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
-#                       labels = c("K+", "K-"), breaks = c("K", "ODE")) +
-#   labs(colour = "Model") +
-#   theme(legend.position = "bottom",
-#         legend.box = "vertical",
-#         legend.margin = margin(-5, 0, 0, 0),
-#         text = element_text(size = 14)) +
-#   guides(colour = guide_legend(override.aes = list(shape=16, size = 5,
-#                                                    linetype = 0))) -> tree_full
-#
-#
-# leg <- get_legend(tree_full +
-#                     theme(legend.position = "bottom",
-#                           legend.box = "vertical",
-#                           legend.margin = margin(-5, 0, 0, 0),
-#                           text = element_text(size = 20))) # Increase legend text size
-#
-# tree_full2 <- tree_full + theme(legend.position = "none",
-#                                 legend.box = "vertical",
-#                                 legend.margin = margin(-5, 0, 0, 0))
-#
-# # Rotate by 90 degrees
-# tree_ggplt <- ggplotify::as.ggplot(tree_full2, angle = 90)
-#
-# plot_grid(tree_ggplt,
-#           leg,
-#           nrow = 2, rel_heights = c(1, 0.1))
-#
-# ggsave("plt_tree_gmatrix_full_noZ.png", device = png, bg = "white",
-#        dpi = 350, width = 7, height = 7)
-
 
 # Evolvability metrics
 # First convert to nearest positive definite matrix
@@ -398,97 +335,74 @@ d_ecr <- d_ecr[!outliers,]
 # K- shouldn't mean over cev_KZ and KXZ
 
 d_ecr_sum <- d_ecr %>%
+  filter(optPerc == "(0.75, Inf]") %>%
   group_by(optPerc, model, r) %>%
-  summarise_if(is.numeric, list(mean = mean, se = se))
+  summarise_if(is.numeric, list(mean = mean, CI = CI))
 
 # Evolvability: Fig. 6
-ggplot(d_ecr %>%
+ggplot(d_ecr_sum %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci"),
-       aes(x = optPerc, y = cev, colour = model)) +
+       aes(x = model, y = cev_mean, fill = model)) +
   facet_nested(r_title + log10(r)~.) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, na.rm = F) +
-  geom_point(data = d_ecr_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)"),
-             aes(x = optPerc, y = cev_mean, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = cev_mean - cev_CI, ymax = cev_mean + cev_CI),
+                width = 0.3, colour = "black") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-"), breaks = c("K", "ODE")) +
-  labs(x = "Progress to the optimum", y = "Mean conditional evolvability",
-       colour = "Model") +
-  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
+  labs(x = "Model", y = "Mean conditional evolvability") +
+  scale_x_discrete(labels = c("K+", "K-")) +
   theme_bw() +
-  theme(legend.position = "bottom",
-        legend.box = "vertical",
-        legend.margin = margin(-5, 0, 0, 0),
-        text = element_text(size = 12)) -> plt_cev
+  theme(legend.position = "none",
+        text = element_text(size = 14)) -> plt_cev
 
-ggplot(d_ecr %>%
+ggplot(d_ecr_sum %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci"),
-       aes(x = optPerc, y = res, colour = model)) +
+       aes(x = model, y = res_mean, fill = model)) +
   facet_nested(r_title + log10(r)~.) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, na.rm = F) +
-  geom_point(data = d_ecr_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)"),
-             aes(x = optPerc, y = res_mean, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = res_mean - res_CI, ymax = res_mean + res_CI),
+                width = 0.3, colour = "black") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-"), breaks = c("K", "ODE")) +
-  labs(x = "Progress to the optimum", y = "Mean respondability",
-       colour = "Model") +
-  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
+  labs(x = "Model", y = "Mean respondability") +
+  scale_x_discrete(labels = c("K+", "K-")) +
   theme_bw() +
-  theme(legend.position = "bottom",
-        legend.box = "vertical",
-        legend.margin = margin(-5, 0, 0, 0),
-        text = element_text(size = 12)) -> plt_res
+  theme(legend.position = "none",
+        text = element_text(size = 14)) -> plt_res
 
-ggplot(d_ecr %>%
+ggplot(d_ecr_sum %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci"),
-       aes(x = optPerc, y = aut, colour = model)) +
+       aes(x = model, y = aut_mean, fill = model)) +
   facet_nested(r_title + log10(r)~.) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, na.rm = F) +
-  geom_point(data = d_ecr_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)"),
-             aes(x = optPerc, y = aut_mean, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = aut_mean - aut_CI, ymax = aut_mean + aut_CI),
+                width = 0.3, colour = "black") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-"), breaks = c("K", "ODE")) +
-  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
-  labs(x = "Progress to the optimum", y = "Mean autonomy",
-       colour = "Model") +
+  scale_x_discrete(labels = c("K+", "K-")) +
+  labs(x = "Model", y = "Mean autonomy") +
   theme_bw() +
-  theme(legend.position = "bottom",
-        legend.box = "vertical",
-        legend.margin = margin(-5, 0, 0, 0),
-        text = element_text(size = 12)) -> plt_aut
+  theme(legend.position = "none",
+        text = element_text(size = 14)) -> plt_aut
 
-ggplot(d_ecr %>%
+ggplot(d_ecr_sum %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci"),
-       aes(x = optPerc, y = ev, colour = model)) +
+       aes(x = model, y = ev_mean, fill = model)) +
   facet_nested(r_title + log10(r)~.) +
-  geom_quasirandom(shape = 1, dodge.width = 0.9, na.rm = F) +
-  geom_point(data = d_ecr_sum %>% ungroup() %>%
-               mutate(r_title = "Recombination rate (log10)"),
-             aes(x = optPerc, y = ev_mean, group = model), colour = "black",
-             shape = 3, size = 2, position = position_dodge(0.9),
-             stroke = 1) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
+  geom_col(colour = "black") +
+  geom_errorbar(aes(ymin = ev_mean - ev_CI, ymax = ev_mean + ev_CI),
+                width = 0.3, colour = "black") +
+  scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-"), breaks = c("K", "ODE")) +
-  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
-  labs(x = "Progress to the optimum", y = "Mean evolvability",
-       colour = "Model") +
+  scale_x_discrete(labels = c("K+", "K-")) +
+  labs(x = "Model", y = "Mean evolvability") +
   theme_bw() +
-  theme(legend.position = "bottom",
-        legend.box = "vertical",
-        legend.margin = margin(-5, 0, 0, 0),
-        text = element_text(size = 12)) -> plt_ev
+  theme(legend.position = "none",
+        text = element_text(size = 14)) -> plt_ev
 
 leg <- get_legend(plt_ev)
 
@@ -496,13 +410,13 @@ plt_evol <- plot_grid(plt_ev + theme(legend.position = "none"),
                       plt_cev + theme(legend.position = "none"),
                       plt_res + theme(legend.position = "none"),
                       plt_aut + theme(legend.position = "none"),
-                      ncol = 2, labels = "AUTO", label_size = 12)
+                      ncol = 2, labels = "AUTO", label_size = 14)
 
 plt_evol <- plot_grid(plt_evol,
                       leg, nrow = 2, rel_heights = c(1, 0.05))
 plt_evol
-ggsave("plt_evol_noZ.png", device = png, bg = "white", dpi = 350,
-       width = 10, height = 7)
+ggsave("plt_evol_noZ.png", device = png, bg = "white", dpi = 600,
+       width = 7.5, height = 7.5)
 
 # Compare K+ and K- among recombination rates
 # (nloci doesn't affect, neither does optPerc)
@@ -639,7 +553,8 @@ bootPCASim <- bootPCASim %>%
 bootPCASim_sum <- bootPCASim %>%
   group_by(r1, r2, modelCombo) %>%
   summarise(meanPCASim = mean(PCASim),
-                   ciPCASim = CI(PCASim))
+            varPCASim = var(PCASim),
+            count = n())
 
 # PCA similarity: Fig. 7
 ggplot(bootPCASim_sum, aes(
@@ -648,17 +563,26 @@ ggplot(bootPCASim_sum, aes(
   facet_nested(. ~ "Model comparison" + modelCombo,
                labeller = labeller(modelCombo = as_labeller(c("K" = "K+ vs K+",
                                                               "ODE" = "K- vs K-")))) +
-  geom_tile(aes(fill = meanPCASim)) +
   theme_bw() +
-  geom_jitter(data = bootPCASim, mapping = aes(fill = PCASim),
-              shape = 21, size = 1) +
-  scale_fill_viridis_c(breaks = c(0, 0.25, 0.5, 0.75, 1)) +
+  geom_point(aes(fill = meanPCASim, size = varPCASim), colour = "black",
+             shape = 21, stroke = 1) +
+  scale_fill_viridis_c(breaks = seq(0.5, 1, by = 0.25),
+                       limits = c(0.5, 1)) +
+  scale_size_continuous(range = c(1, 20),
+                        limits = c(0.0001, 0.04), 
+                        breaks = c(0.001, 0.01, 0.03)) +
   labs(x = "Recombination rate 1 (log10)", y = "Recombination rate 2 (log10)",
-       fill = "PCA Similarity") +
-  theme(text = element_text(size = 12), legend.position = "bottom") +
-  guides(fill = guide_colorbar(barwidth = 10))
-ggsave("PCASim_r_modelCombo_noZ.png", device = png, dpi = 350,
-       width = 7, height = 5)
+       fill = "Mean PCA Similarity", size = "Var(PCA Similarity)") +
+  guides(
+    fill = guide_colorbar(barwidth = 10, position = "bottom",
+                          title.vjust = 0.9),
+    size = guide_legend(position = "right",
+                        title.hjust = 0)
+  ) +
+  theme(text = element_text(size = 14))
+
+ggsave("PCASim_r_modelCombo_noZ.png", device = png, dpi = 600,
+       width = 7.4, height = 4)
 
 # beta regression
 # Distributions
