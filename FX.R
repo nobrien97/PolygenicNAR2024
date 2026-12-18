@@ -109,7 +109,10 @@ d_fx_propBen$propBen_adj <- (d_fx_propBen$propBen * (nrow(d_fx_propBen)-1) + 0.5
 d_fx_propBen$model <- as.factor(d_fx_propBen$model)
 
 # Bimodality driven by mutation type alone
+## Non-KZ mutations
 plot(density(d_fx_propBen[d_fx_propBen$mutType != 5,]$propBen))
+
+## KZ mutations
 plot(density(d_fx_propBen[d_fx_propBen$mutType == 5,]$propBen))
 
 # beta regression for everything
@@ -156,6 +159,7 @@ joint_tests(em.benmut.kp)
 # Which ones in particular?
 xtable(em.benmut.km)
 xtable(em.benmut.kp)
+
 # And the additive model
 mean.benmut.add
 
@@ -220,7 +224,6 @@ ggsave("plt_benmuts.png", plt_benmuts, dpi = 600, bg = "white",
        width = 8.7, height = 4.3, device = png)
 
 # GLS - fitness effect of beneficial mutations
-
 summary(gls.s.km <- gls(s ~ mutType, (d_fx_ben %>% filter(model == "ODE")),
                         weights = varIdent(form = ~ 1 | mutType)))
 
