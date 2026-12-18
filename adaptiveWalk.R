@@ -68,6 +68,19 @@ d_qg %>%
                          labels = c("Maladapted", "Adapted"))) %>%
   ungroup() -> d_qg_surv
 
+# Mean time to adapt per model
+d_qg_surv %>%
+  filter(!is.na(timeToAdapt)) %>%
+  group_by(model, r) %>%
+  summarise(meanTTA = mean(timeToAdapt),
+            CITTA = CI(timeToAdapt)) -> d_tta
+d_tta
+
+# What is the proportional change in tta going from low to high recombination?
+d_tta %>%
+  filter(log10(r) != -5) %>%
+  summarise(propChange = abs(diff(meanTTA)) / max(meanTTA))
+
 d_qg_surv$timeToAdapt[is.na(d_qg_surv$timeToAdapt)] <- 10000
 
 d_qg_surv <- d_qg_surv %>%
@@ -502,6 +515,7 @@ ggplot(d_surv_rs,
 
 # Plot the simulations where different molecular components contributed to
 # adaptation
+z = qnorm(1 - 0.05/2)
 d_rs_key <- d_qg_rs %>%
   group_by(seed, model, r) %>%
   summarise(covZ_aZ = cor(deltaPheno, aZ),
@@ -524,12 +538,19 @@ d_rs_key <- d_qg_rs %>%
   pivot_longer(cols = starts_with("nKey"),
                names_prefix = "nKey_",
                names_to = "key",
-               values_to = "n")
+               values_to = "n") %>%
+  ungroup() %>%
+  mutate(p = n / 48,
+         CI_min = (p + -z*sqrt(p*(1-p)/48)),
+         CI_max = (p + z*sqrt(p*(1-p)/48)),
+  )
 
 ggplot(d_rs_key,
-       aes(x = key, y = n / 48, fill = model)) +
+       aes(x = key, y = p, fill = model)) +
   facet_nested("Recombination rate (log10)" + factor(log10(r)) ~ .) +
   geom_col(position = position_dodge(0.9), colour = "black") +
+  geom_errorbar(aes(ymin = CI_min, ymax = CI_max), colour = "black",
+                width = 0.3, position = position_dodge(0.9)) +
   scale_fill_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1)[2:3],
                       labels = c("K+", "K-")) +
   scale_x_discrete(labels = parse(text = burnin_labels[1:4])) +

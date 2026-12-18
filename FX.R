@@ -31,25 +31,25 @@ ggplot(d_fx %>% filter(mutType != "5") %>%
         legend.position = "bottom")
 
 # Number of neutral mutations per molecular component/model
+# Neutral defined as those below the drift barrier, 1/2N = 1e-4
 d_fx %>%
   mutate(mutType = factor(mutType, levels = c("2", levels(mutType)))) %>%
   group_by(model, mutType) %>%
-  summarise(propNeutral = sum(abs(s) < 1e-10) / n())
+  summarise(propNeutral = sum(abs(s) < 1e-4) / n())
 # # A tibble: 7 × 3
 # # Groups:   model [3]
 # model mutType propNeutral
 # <chr> <fct>         <dbl>
-# Add   3       0.000000464
-# K     3       0.000235
-# K     4       0.000185
-# K     5       0.958
-# K     6       0.0000882
-# ODE   3       0.000176
-# ODE   4       0.000179
-
+#   1 Add   3            0.265 
+# 2 K     3            0.0360
+# 3 K     4            0.0352
+# 4 K     5            1     
+# 5 K     6            0.0124
+# 6 ODE   3            0.0351
+# 7 ODE   4            0.0350
 
 # Plot the number of beneficial mutations per molecular component
-d_fx_ben <- d_fx %>% filter(s > 0)
+d_fx_ben <- d_fx %>% filter(s > 1e-4)
 
 mutTypes_vec <- c(TeX("Additive", output = "character"),
                   TeX("$\\alpha_Z$", output = "character"),
@@ -169,6 +169,14 @@ d_fx_ben_sum <- d_fx_ben %>%
   group_by(model, mutType) %>%
   summarise(meanBen = mean(s),
             CIBen = CI(s))
+
+# Add on a dummy row for KZ, there are no beneficial alleles
+d_fx_ben_sum <- d_fx_ben_sum %>%
+  ungroup() %>%
+  add_row(model = "K",
+          mutType = "5",
+          meanBen = 0,
+          CIBen = NA)
 
 # Average effect size of mutations per model/molecular component - Fig. 9
 ggplot(d_fx_ben_sum %>%

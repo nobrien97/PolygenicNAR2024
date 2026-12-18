@@ -110,18 +110,39 @@ ggsave("plt_ld_sml.png", device = png, width = 9, height = 6)
 
 # Plot the variance instead of the distribution
 d_ld_var <- d_ld %>%
-  filter(nloci == 1024, tau == 0.0125, isAdapted == T, r %in% r_subsample,
-         gen > 50050) %>%
-  mutate(varD = sdD^2) %>%
+  filter(tau == 0.0125, isAdapted == T, r %in% r_subsample, !is.na(sdD)) %>%
+  mutate(varD = sdD^2)
+
+d_ld_var_sum <- d_ld_var %>%
   group_by(model, r) %>%
   summarise(
     meanVarD = mean(varD, na.rm = T),
-    CIVarD = CI(varD, na.rm = T)
+    CIVarD = CI(varD, na.rm = T),
+    count = n()
     )
+
+# Summarise per recombination rate across models
+d_ld_var %>%
+  group_by(r) %>%
+  summarise(
+    meanVarD = mean(varD, na.rm = T),
+    CIVarD = CI(varD, na.rm = T),
+    count = n()
+  )
+
+# Summarise per model across recombination rates
+d_ld_var %>%
+  group_by(model) %>%
+  summarise(
+    meanVarD = mean(varD, na.rm = T),
+    CIVarD = CI(varD, na.rm = T),
+    count = n()
+  )
+
   
-ggplot(d_ld_var,
+ggplot(d_ld_var_sum,
        aes(x = model, y = meanVarD, fill = model)) +
-  facet_nested("Recombination rate (log10)" + log10(r) ~ .) +
+  facet_nested(. ~ "Recombination rate (log10)" + log10(r)) +
   geom_col(colour = "black") +
   geom_errorbar(aes(ymin = meanVarD - CIVarD, ymax = meanVarD + CIVarD),
                 colour = "black", width = 0.3) +
@@ -132,7 +153,7 @@ ggplot(d_ld_var,
   theme_bw() + 
   theme(text = element_text(size = 14), legend.position = "none") -> plt_ld_var
 plt_ld_var
-ggsave("plt_ld_var.png", device = png, width = 4.2, height = 7.2, dpi = 600)
+ggsave("plt_ld_var.png", device = png, width = 8, height = 4, dpi = 600)
 
 
 #################################

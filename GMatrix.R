@@ -16,48 +16,17 @@ d_h2_sum$model <- as.factor(d_h2_sum$model)
 
 # Additive variance
 # Small effects as separate figure - Fig 2
-ggplot(d_h2 %>% filter(isAdapted) %>%
-         mutate(r_title = "Recombination rate (log10)",
-                nloci_title = "Number of loci",
-                tau_title = "Mutational effect size variance") %>%
-         filter(method == "mkr", r %in% r_subsample, tau == 0.0125),
-       aes(x = optPerc, y = VA_Z, colour = model)) +
-  facet_nested(r_title + log10(r) ~ .) +
-  geom_quasirandom(dodge.width = 0.9) +
-  geom_point(data = d_h2_sum %>% filter(isAdapted) %>%
-               mutate(r_title = "Recombination rate (log10)",
-                      nloci_title = "Number of loci",
-                      tau_title = "Mutational effect size variance") %>%
-               filter(method == "mkr", r %in% r_subsample, tau == 0.0125),
-             aes(x = optPerc, y = meanVAZ, group = model), colour = "black",
-             shape = 21, fill = "white", size = 2, position = position_dodge(0.9),
-             stroke = 1) +
-  coord_cartesian(ylim = c(0, 0.2)) +
-  labs(x = "Progress to the optimum",
-       y = TeX("Additive variance $(V_A)$"),
-       colour = "Model") +
-  scale_x_discrete(labels = c("25%", "50%", "75%", "100%")) +
-  scale_colour_manual(values = paletteer_d("nationalparkcolors::Everglades", 3, direction = -1),
-                      labels = c("Additive", "K+", "K-")) +
-  theme_bw() +
-  guides(colour = guide_legend(override.aes=list(shape = 15, size = 5))) +
-  theme(text = element_text(size = 14),
-        legend.position = "bottom")
-ggsave("plt_va_sml.png", device = png, bg = "white",
-       width = 560*4, height = (980*4)/3, dpi = 350, units = "px")
-
 ggplot(d_h2_sum %>% filter(isAdapted) %>%
          mutate(r_title = "Recombination rate (log10)",
                 nloci_title = "Number of loci",
                 tau_title = "Mutational effect size variance") %>%
          filter(method == "mkr", r %in% r_subsample, tau == 0.0125),
   aes(x = optPerc, y = meanVAZ, fill = model)) + 
-  facet_nested(r_title + log10(r) ~ .) +
+  facet_nested(. ~ r_title + log10(r)) +
   geom_col(colour = "black", 
            position = position_dodge(0.9)) +
   geom_errorbar(aes(ymin = meanVAZ - CIVAZ, ymax = meanVAZ + CIVAZ),
                 colour = "black", width = 0.3, position = position_dodge(0.9)) +
-  coord_cartesian(ylim = c(0, 0.2)) +
   labs(x = "Progress to the optimum",
        y = TeX("Mean additive variance $(V_A)$"),
        fill = "Model") +
@@ -69,7 +38,7 @@ ggplot(d_h2_sum %>% filter(isAdapted) %>%
   theme(text = element_text(size = 14),
         legend.position = "bottom")
 ggsave("plt_va.png", device = png, bg = "white",
-       width = 4.2, height = 6.8, dpi = 600)
+       width = 8, height = 4, dpi = 600)
 
 
 # Larger effects
